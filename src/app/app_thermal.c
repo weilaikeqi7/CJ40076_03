@@ -129,9 +129,18 @@ void app_thermal_step(uint32_t vbat_mv)
     }
 
     /* 测距轮次进行中：激光脉冲电流优先级最高，加热强制降到最低档，
-       防止 3.5Ω 加热丝与激光同时拉载导致 -40℃ 电池电压崩塌、整机欠压关机。 */
+       防止 3.5Ω 加热丝与激光同时拉载导致 -40℃ 电池电压崩塌、整机欠压关机。
+       仅压低“本就需要加热”的档位；温度已高于停止门限（>15.5℃）时维持关闭，
+       不得因测距反而点亮加热丝。 */
     if (measure_round_active())
     {
+        if (temp_c10 >= APP_HEATER_TEMP_OFF_C10 + APP_HEATER_TEMP_HYST_C10)
+        {
+            s_cur_duty = 0U;
+            thermal_log_duty(temp_c10, vbat_mv, 0U);
+            dev_heater_off();
+            return;
+        }
         duty   = APP_HEATER_DUTY_PREWARM;
         s_cur_duty = duty;
         thermal_log_duty(temp_c10, vbat_mv, duty);
