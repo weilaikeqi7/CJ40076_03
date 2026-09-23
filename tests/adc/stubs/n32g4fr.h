@@ -8,6 +8,7 @@ typedef struct { int WorkMode, MultiChEn, ContinueConvEn, ExtTrigSelect, DatAlig
 #define GPIO_PIN_1 2U
 #define ADC_CH_0 0U
 #define ADC_CH_1 1U
+#define ADC_CH_2 2U
 #define GPIOA 0
 #define ADC1 0
 #define ENABLE 1

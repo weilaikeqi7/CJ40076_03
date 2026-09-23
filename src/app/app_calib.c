@@ -8,6 +8,10 @@
 #include "app_config.h"
 #include "dev_compass.h"
 
+#define LOG_TAG "CALB"
+#define LOG_MOD_ID LOG_MOD_CALIB
+#include "rtt_log.h"
+
 /* 异步硬件命令：由 calib_step() 在按键任务中逐步推进。 */
 typedef enum
 {
@@ -49,15 +53,36 @@ static int16_t page_max(void)
     return state == CALIB_PIT ? APP_PIT_MAX_C01 : APP_HIT_MAX_C01;
 }
 
+#if ENABLE_DEBUG_LOG
+/** 校准状态名（日志用） */
+static const char* calib_state_name(calib_state_t s)
+{
+    switch (s)
+    {
+    case CALIB_PIT:         return "PIt";
+    case CALIB_HIT:         return "HIt";
+    case CALIB_HER:         return "HEr";
+    case CALIB_MAG:         return "MAG";
+    case CALIB_ACC_BUSY:    return "ACC";
+    case CALIB_ANG_BUSY:    return "ANG";
+    case CALIB_FACTORY_BUSY: return "FACTORY";
+    default:                return "NONE";
+    }
+}
+#endif /* ENABLE_DEBUG_LOG */
+
 static void page_enter(calib_state_t page)
 {
     attitude_get_offsets(&work);
     state = page;
     app_key_set_calib_mode(true);
+    LOGI("enter %s page (cur pit=%d hit=%d her=%d)", calib_state_name(page),
+         (int)work.pit_c01, (int)work.hit_c01, (int)work.her_c01);
 }
 
 static void page_exit(void)
 {
+    LOGI("exit %s page -> save", calib_state_name(state));
     (void)store_save_offsets(&work);
     state = CALIB_NONE;
     app_key_set_calib_mode(false);
@@ -73,6 +98,7 @@ static void page_adjust(int16_t delta_c01)
     if (next < -limit) next = -limit;
     *value = (int16_t)next;
     attitude_set_offsets(&work);
+    LOGD("%s adjust %+d -> %d", calib_state_name(state), (int)delta_c01, (int)*value);
 }
 
 bool calib_handle_key(const app_key_event_t* evt)
@@ -95,6 +121,7 @@ bool calib_handle_key(const app_key_event_t* evt)
             state = CALIB_MAG;
             mag_finishing = false;
             pending = CMD_MAG_START;
+            LOGI("mag cal start req");
             return true;
         case 6U:
             return true;
@@ -106,6 +133,7 @@ bool calib_handle_key(const app_key_event_t* evt)
             {
                 state = CALIB_ACC_BUSY;
                 pending = CMD_ACCEL;
+                LOGI("accel cal req");
             }
             return true;
         case 9U:
@@ -113,11 +141,13 @@ bool calib_handle_key(const app_key_event_t* evt)
             {
                 state = CALIB_ANG_BUSY;
                 pending = CMD_ANGLE_REF;
+                LOGI("angle ref req");
             }
             return true;
         case 10U:
             state = CALIB_FACTORY_BUSY;
             pending = CMD_FACTORY;
+            LOGI("factory reset req");
             return true;
         default:
             return false;
@@ -131,11 +161,14 @@ bool calib_handle_key(const app_key_event_t* evt)
         if ((evt->evt & APP_KEY_EVT_MODE_CLICKS) != 0U && evt->arg == 6U)
         {
             pending = CMD_MAG_END;
+            LOGI("mag cal end req");
         }
         else if ((evt->evt & APP_KEY_EVT_POWER_SHORT) != 0U &&
                  compass_mag_uses_samples() && !cal.score_valid)
         {
             pending = CMD_MAG_SAMPLE;
+            LOGD("mag sample req (%u/%u)", (unsigned)cal.sample_count,
+                 (unsigned)APP_MAG_CAL_TOTAL_SAMPLES);
         }
         return true;
     }
@@ -145,6 +178,7 @@ bool calib_handle_key(const app_key_event_t* evt)
         if (state == CALIB_PIT)
         {
             state = CALIB_HIT;
+            LOGI("page PIt -> HIt");
         }
         else
         {
@@ -174,11 +208,35 @@ void calib_step(void)
     compass_step();
     if (compass_is_busy()) return;
 
+    /* 磁场校准过程跟踪：采样点进度 + 评分出现（测试判定校准质量的核心数据） */
+    if (state == CALIB_MAG)
+    {
+        static bool    s_score_logged;
+        static uint8_t s_last_samples = 0xFFU;
+        compass_get_cal_state_snapshot(&cal);
+        if (cal.sample_count != s_last_samples)
+        {
+            s_last_samples = cal.sample_count;
+            LOGI("mag sample %u/%u", (unsigned)cal.sample_count,
+                 (unsigned)APP_MAG_CAL_TOTAL_SAMPLES);
+        }
+        if (cal.score_valid && !s_score_logged)
+        {
+            s_score_logged = true;
+            LOGI("mag cal DONE: score=%.3f", (double)cal.cal_score);
+        }
+        else if (!cal.score_valid)
+        {
+            s_score_logged = false;
+        }
+    }
+
     /* 结束请求保持在磁场校准状态，直到设备停止/保存序列全部执行完毕。 */
     if (mag_finishing)
     {
         mag_finishing = false;
         state = CALIB_NONE;
+        LOGI("mag cal sequence finished");
         return;
     }
 
@@ -237,10 +295,12 @@ void calib_step(void)
             work.her_c01 = APP_DEFAULT_HER_C01;
             (void)store_save_offsets(&work);
             attitude_set_offsets(&work);
+            LOGI("factory reset done, offsets restored to defaults");
         }
     }
     else
     {
+        LOGW("calib cmd not started (busy or unsupported on %s)", compass_model_name());
     }
     async_started = false;
     state = CALIB_NONE;

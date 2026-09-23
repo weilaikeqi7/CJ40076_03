@@ -15,6 +15,10 @@
 #include "bsp_adc.h"
 #include "dev_heater.h"
 
+#define LOG_TAG "THRM"
+#define LOG_MOD_ID LOG_MOD_THERM
+#include "rtt_log.h"
+
 /** 加热当前是否被电压保护切断（带滞环） */
 static bool     s_volt_cut;
 /** 冷启动自热剩余秒数 */
@@ -25,6 +29,22 @@ static uint16_t s_last_duty;
 static uint16_t s_cur_duty;
 /** 是否完成初始化（防止上电顺序中先于 TIM4 初始化被调用） */
 static bool     s_inited;
+
+/** 档位变化时打印温控决策（t: 0.1℃ 温度，vbat: mV，duty: 千分比） */
+static void thermal_log_duty(int16_t temp_c10, uint32_t vbat_mv, uint16_t duty)
+{
+    static uint16_t s_last_logged = 0xFFFFU;
+    (void)temp_c10;
+    (void)vbat_mv;
+    if (duty != s_last_logged)
+    {
+        s_last_logged = duty;
+        LOGI("heat: t=%ld.%ldC vbat=%umV duty=%u/1000",
+             (long)(temp_c10 / 10),
+             (temp_c10 % 10) < 0 ? -(long)(temp_c10 % 10) : (long)(temp_c10 % 10),
+             (unsigned)vbat_mv, (unsigned)duty);
+    }
+}
 
 void app_thermal_init(void)
 {
@@ -71,6 +91,7 @@ void app_thermal_step(uint32_t vbat_mv)
     /* 温度换算返回无效标记时立即关闭；不使用失效读数继续计算占空比。 */
     if (temp_c10 == BSP_TEMP_INVALID)
     {
+        LOGW("NTC invalid, heater off");
         dev_heater_off();
         s_volt_cut     = false;
         s_prewarm_left = 0U;
@@ -82,16 +103,27 @@ void app_thermal_step(uint32_t vbat_mv)
     /* 电池电压滞环：3150mV 切断，3300mV 才允许恢复，防止 -40℃ 下 1Hz 打嗝 */
     if (vbat_mv < APP_HEATER_VBAT_SAFE_MV)
     {
+        if (!s_volt_cut)
+        {
+            LOGW("heater CUT: vbat %umV < %umV", (unsigned)vbat_mv,
+                 (unsigned)APP_HEATER_VBAT_SAFE_MV);
+        }
         s_volt_cut = true;
     }
     else if (vbat_mv >= APP_HEATER_VBAT_RESUME_MV)
     {
+        if (s_volt_cut)
+        {
+            LOGI("heater RESUME: vbat %umV >= %umV", (unsigned)vbat_mv,
+                 (unsigned)APP_HEATER_VBAT_RESUME_MV);
+        }
         s_volt_cut = false;
     }
 
     if (s_volt_cut)
     {
         s_cur_duty = 0U;
+        thermal_log_duty(temp_c10, vbat_mv, 0U);
         dev_heater_off();
         return;
     }
@@ -102,6 +134,7 @@ void app_thermal_step(uint32_t vbat_mv)
     {
         duty   = APP_HEATER_DUTY_PREWARM;
         s_cur_duty = duty;
+        thermal_log_duty(temp_c10, vbat_mv, duty);
         dev_heater_set_power(duty);
         return;
     }
@@ -111,8 +144,13 @@ void app_thermal_step(uint32_t vbat_mv)
         s_prewarm_left > 0U)
     {
         duty = APP_HEATER_DUTY_PREWARM;
+        if (s_prewarm_left == APP_HEATER_PREWARM_SEC)
+        {
+            LOGI("prewarm start: %us self-heat", (unsigned)APP_HEATER_PREWARM_SEC);
+        }
         s_prewarm_left--;
         s_cur_duty = duty;
+        thermal_log_duty(temp_c10, vbat_mv, duty);
         dev_heater_set_power(duty);
         return;
     }
@@ -181,5 +219,6 @@ void app_thermal_step(uint32_t vbat_mv)
 
     s_last_duty = duty;
     s_cur_duty  = duty;
+    thermal_log_duty(temp_c10, vbat_mv, duty);
     dev_heater_set_power(duty);
 }

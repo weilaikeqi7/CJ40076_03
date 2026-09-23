@@ -7,6 +7,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "SYS"
+#define LOG_MOD_ID LOG_MOD_APP
+#include "rtt_log.h"
+
 static TaskHandle_t s_workers[4];
 
 /* 关机不可撤销：挂起其他业务任务，防止等待中的外设操作恢复后重新上电。 */
@@ -47,6 +51,7 @@ static void app_task_boot(void* argument)
 
     /* 任务句柄全部登记后再恢复调度，关机流程才能可靠挂起所有业务任务。 */
     (void)xTaskResumeAll();
+    LOGI("tasks up: T_KEY/T_SENS/T_DISP/T_PWR");
     vTaskDelete(NULL);
 }
 
@@ -65,12 +70,14 @@ int main(void)
                       tskIDLE_PRIORITY + 4U, NULL);
     if (ret != pdPASS) { Error_Handler(); }
 
+    LOGI("scheduler starting...");
     vTaskStartScheduler();
     Error_Handler();
 }
 
 void Error_Handler(void)
 {
+    LOGE("FATAL: Error_Handler entered, halted");
     __disable_irq();
     while (1)
     {
@@ -79,6 +86,7 @@ void Error_Handler(void)
 
 void AppAssertFailed(const char* file, int line)
 {
+    LOGE("FATAL: assert %s:%d", file, (int)line);
     (void)file;
     (void)line;
     Error_Handler();
@@ -86,11 +94,13 @@ void AppAssertFailed(const char* file, int line)
 
 void vApplicationMallocFailedHook(void)
 {
+    LOGE("FATAL: malloc failed");
     Error_Handler();
 }
 
 void vApplicationStackOverflowHook(TaskHandle_t task, char* task_name)
 {
+    LOGE("FATAL: stack overflow in %s", task_name != NULL ? task_name : "?");
     (void)task;
     (void)task_name;
     Error_Handler();

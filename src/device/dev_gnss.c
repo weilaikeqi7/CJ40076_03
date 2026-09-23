@@ -10,6 +10,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "GNSS"
+#define LOG_MOD_ID LOG_MOD_GNSS
+#include "rtt_log.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -223,13 +227,6 @@ static void gnss_handle_rmc(char* line)
     }
 
     gnss_data.tick_rmc = xTaskGetTickCount();
-    /* 解析值单行输出（原始 NMEA 已含全部字段，这里只验证换算结果） */
-    if (!gnss_data.valid || fields[3][0] == '\0' || fields[5][0] == '\0')
-    {
-    }
-    else
-    {
-    }
 }
 
 /** $xxGGA,UTC,LAT,NS,LON,EW,QUAL,NUMSV,HDOP,ALT,M,GEOID,M,AGE,REFID*cs */
@@ -293,6 +290,25 @@ static void gnss_handle_gga(char* line, uint32_t generation)
     }
     gnss_data.tick_gga = tick_gga;
     taskEXIT_CRITICAL();
+
+    /* 定位状态变化才打印（避免 10Hz GGA 刷屏）：测试时核对定位与精度 */
+    {
+        static int s_prev_q = -1;
+        if ((int)gnss_data.fix_quality != s_prev_q)
+        {
+            s_prev_q = (int)gnss_data.fix_quality;
+            if (has_position)
+            {
+                LOGI("fix q=%d: sats=%u hdop=%.1f lat=%.5f lon=%.5f alt=%.1f",
+                     s_prev_q, (unsigned)sats_used, (double)hdop,
+                     latitude, longitude, (double)altitude_m);
+            }
+            else
+            {
+                LOGI("fix lost: q=%d sats=%u", s_prev_q, (unsigned)sats_used);
+            }
+        }
+    }
 }
 
 static void gnss_handle_line(char* line, int len, uint32_t generation)
@@ -303,6 +319,7 @@ static void gnss_handle_line(char* line, int len, uint32_t generation)
 
     if (!nmea_checksum_ok(line, len))
     {
+        LOGD("nmea checksum err: %s", line);
         return;
     }
 
@@ -336,6 +353,7 @@ static void gnss_handle_line(char* line, int len, uint32_t generation)
  */
 static void gnss_send_cmd(const char* cmd)
 {
+    LOGD("cfg tx: %s", cmd);
     bsp_uart_write(GNSS_UART, cmd, strlen(cmd));
 }
 
@@ -375,6 +393,7 @@ void gnss_init(void)
     gnss_ready_tick = xTaskGetTickCount();
     gnss_settling = false;
     taskEXIT_CRITICAL();
+    LOGI("gnss init done: only GGA @10Hz kept");
 }
 
 void gnss_power_ctl(bool on)
@@ -395,6 +414,7 @@ void gnss_power_ctl(bool on)
         bsp_uart_flush_rx(GNSS_UART);
     }
     taskEXIT_CRITICAL();
+    LOGI("gnss pwr -> %s", on ? "on" : "off");
 }
 
 void gnss_poll(void)

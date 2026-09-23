@@ -23,6 +23,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "APP"
+#define LOG_MOD_ID LOG_MOD_APP
+#include "rtt_log.h"
+
 #include <string.h>
 
 /* 模式循环顺序：单次 -> 连续 -> 多功能 -> 测试 -> 单次 */
@@ -31,6 +35,34 @@ static const meas_mode_t mode_cycle[] = {
 };
 
 static meas_mode_t cur_mode = MEAS_MODE_SINGLE;
+
+#if ENABLE_DEBUG_LOG
+/** 模式名（日志/测试定位用） */
+static const char* mode_name(meas_mode_t mode)
+{
+    switch (mode)
+    {
+    case MEAS_MODE_SINGLE: return "SINGLE";
+    case MEAS_MODE_CONT:   return "CONT";
+    case MEAS_MODE_MULTI:  return "MULTI";
+    case MEAS_MODE_TEST:   return "TEST";
+    default:               return "?";
+    }
+}
+
+/** 0.01 度值的整数部分（日志打印辅助，处理负数） */
+static long c01_int(int32_t v)
+{
+    return (long)(v / 100);
+}
+
+/** 0.01 度值的小数两位（日志打印辅助，恒为非负） */
+static long c01_frac(int32_t v)
+{
+    long f = (long)(v % 100);
+    return f < 0 ? -f : f;
+}
+#endif /* ENABLE_DEBUG_LOG */
 
 /* 多功能/测试模式的目标坐标（最近一次发布） */
 static app_geo_point_t target_near;
@@ -111,12 +143,14 @@ static void power_apply(void)
     {
         compass_power_ctl(need_compass);
         compass_on = need_compass;
+        LOGD("compass pwr -> %s", need_compass ? "on" : "off");
     }
 
     if (need_gnss != gnss_on)
     {
         gnss_power_ctl(need_gnss);
         gnss_on = need_gnss;
+        LOGD("gnss pwr -> %s", need_gnss ? "on" : "off");
     }
 }
 
@@ -137,6 +171,7 @@ static void mode_switch_next(void)
 
     measure_set_mode(cur_mode);
     target_published = false;
+    LOGI("mode -> %s", mode_name(cur_mode));
     power_apply();
 }
 
@@ -146,10 +181,22 @@ static void on_measure_published(const measure_result_t* res)
     if (!measure_result_is_current(res))
     {
         taskEXIT_CRITICAL();
+        LOGD("meas: rd=%lu cancelled, skip publish", (unsigned long)res->round_id);
         return;
     }
     store_set_count_ram(store_get_count() + 1U); /* 与按键清零互斥 */
     taskEXIT_CRITICAL();
+
+    /* 测试核对主数据行：模式/轮次/姿态快照/近远目标距离/计数（临界区外打印） */
+    LOGI("meas: %s rd=%lu h=%ld.%02ld p=%ld.%02ld n=%s%lumm f=%s%lumm cnt=%lu",
+         mode_name(res->mode), (unsigned long)res->round_id,
+         c01_int(res->heading_c01), c01_frac(res->heading_c01),
+         c01_int(res->pitch_c01), c01_frac(res->pitch_c01),
+         res->near_valid ? "" : "-",
+         res->near_valid ? (unsigned long)res->near_mm : 0UL,
+         res->far_valid ? "" : "-",
+         res->far_valid ? (unsigned long)res->far_mm : 0UL,
+         (unsigned long)store_get_count());
 
     if (res->mode == MEAS_MODE_MULTI || res->mode == MEAS_MODE_TEST)
     {
@@ -188,11 +235,37 @@ static void on_measure_published(const measure_result_t* res)
         }
         taskEXIT_CRITICAL();
 
+        /* 目标坐标解算结果（临界区外打印；att 无效或 GNSS 无定位时给出原因） */
+        if (!res->near_valid)
+        {
+            LOGD("tgt: skipped, no range result");
+        }
+        else if (!att_ok)
+        {
+            LOGW("tgt: skipped, attitude invalid");
+        }
+        else if (!loc_near.valid)
+        {
+            LOGW("tgt: skipped, no gnss fix");
+        }
+        else
+        {
+            LOGI("tgt F: lat=%.5f lon=%.5f alt=%.1fm", loc_near.latitude,
+                 loc_near.longitude, loc_near.altitude_m);
+            if (loc_far.valid)
+            {
+                LOGI("tgt E: lat=%.5f lon=%.5f alt=%.1fm", loc_far.latitude,
+                     loc_far.longitude, loc_far.altitude_m);
+            }
+        }
     }
 }
 
 static void handle_key(const app_key_event_t* evt)
 {
+    /* 按键事件统一记录（测试人机交互核对用；校准页连发事件会以 10Hz 出现） */
+    LOGI("key: evt=0x%04X arg=%u", (unsigned)evt->evt, (unsigned)evt->arg);
+
     /* 长按关机优先级最高（任何页面）：触发整机软关机下电流程 */
     if ((evt->evt & APP_KEY_EVT_POWER_LONG) != 0U)
     {
@@ -235,6 +308,11 @@ static void handle_key(const app_key_event_t* evt)
             store_set_count_ram(0U);
             if (store_save_count())
             {
+                LOGI("count cleared & saved");
+            }
+            else
+            {
+                LOGE("count clear save FAILED");
             }
         }
     }
@@ -250,14 +328,17 @@ static void startup_self_check(void)
 
     if (compass_self_check(3000U))
     {
+        LOGI("compass self-check OK (%s)", compass_model_name());
     }
     else
     {
+        LOGW("compass self-check FAILED: no angle frames in 3s");
     }
 }
 
 void app_system_init(void)
 {
+    LOGI("CJ40076 boot: debug log ON, compass=%s", compass_model_name());
 
     bsp_adc_init();
     store_init();
@@ -277,6 +358,8 @@ void app_system_init(void)
 
     /* 启动硬件独立看门狗，进入全系统协同监控保活模式 */
     bsp_iwdg_init(APP_IWDG_TIMEOUT_MS);
+    LOGI("system init done, mode=%s, iwdg=%ums", mode_name(cur_mode),
+         (unsigned)APP_IWDG_TIMEOUT_MS);
 }
 
 /* ========================================================================== */
@@ -480,6 +563,12 @@ void app_task_power(void* argument)
         else
         {
             /* 任一任务卡死/阻塞/挂起时，故意停止喂狗，等待硬件看门狗在 2.5 秒后强行复位重启 */
+            LOGE("wdt: task stalled, bits=0x%02X (KEY=%d SENS=%d DISP=%d PWR=%d), feeding paused",
+                 (unsigned)(alive_bits & TASK_ALIVE_ALL),
+                 (alive_bits & TASK_ALIVE_BIT_KEY) != 0 ? 1 : 0,
+                 (alive_bits & TASK_ALIVE_BIT_SENS) != 0 ? 1 : 0,
+                 (alive_bits & TASK_ALIVE_BIT_DISP) != 0 ? 1 : 0,
+                 (alive_bits & TASK_ALIVE_BIT_PWR) != 0 ? 1 : 0);
         }
 
         app_power_check();

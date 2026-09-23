@@ -20,6 +20,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "PWR"
+#define LOG_MOD_ID LOG_MOD_PWR
+#include "rtt_log.h"
+
 static uint32_t s_batt_mv  = 4200U;
 static uint8_t  s_batt_lvl = 4U;
 static volatile bool s_shutting_down;
@@ -44,6 +48,11 @@ void app_power_check(void)
     app_thermal_pause();
     mv = bsp_battery_mv();
     app_thermal_resume();
+
+    if (mv == 0U)
+    {
+        LOGE("batt adc read invalid, keep last state");
+    }
 
     taskENTER_CRITICAL();
     s_batt_mv = mv;
@@ -91,9 +100,17 @@ void app_power_check(void)
     }
     taskEXIT_CRITICAL();
 
+    /* 档位变化才打印，避免 500ms 周期刷屏 */
+    if (mv != 0U && s_batt_lvl != lvl)
+    {
+        LOGI("batt: %umV lvl %u->%u", (unsigned)mv, (unsigned)lvl, (unsigned)s_batt_lvl);
+    }
+
     /* 欠压保护：低于 3000mV 自动关机防过放 */
     if (mv < APP_BATT_LOW_OFF_MV)
     {
+        LOGW("undervoltage %umV < %umV, shutdown", (unsigned)mv,
+             (unsigned)APP_BATT_LOW_OFF_MV);
         app_power_shutdown();
     }
 }
@@ -122,12 +139,22 @@ void app_power_shutdown(void)
     taskEXIT_CRITICAL();
 
     /* 此后仅当前任务执行收尾，串口、屏幕与外设供电不会被其他任务重启。 */
+    LOGI("shutdown begin (batt=%umV)", (unsigned)s_batt_mv);
+
     /* 磁场校准中关机视为放弃本轮，不发送结束或保存命令。 */
     if (calib_mag_in_progress())
     {
+        LOGW("shutdown during mag cal: abandoned, no save cmd");
     }
 
-    (void)store_save_count(); /* 正常关机与欠压关机均保存计数 */
+    if (store_save_count()) /* 正常关机与欠压关机均保存计数 */
+    {
+        LOGI("count %lu saved", (unsigned long)store_get_count());
+    }
+    else
+    {
+        LOGE("count save FAILED");
+    }
 
     lcd_power_off();            /* 先 DISP=0 再断屏电 */
     ranger_power_ctl(false);    /* 测距机下电 */
@@ -135,6 +162,7 @@ void app_power_shutdown(void)
     gnss_power_ctl(false);      /* 卫星定位下电 */
     app_thermal_off();          /* 加热丝强制切断 */
 
+    LOGI("peripherals off, releasing power hold");
     bsp_power_hold_ctrl(false); /* 释放 PB12，切断整机总电源 */
     while (1)
     {

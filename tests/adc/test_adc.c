@@ -18,6 +18,8 @@ uint16_t ADC_GetDat(int adc) { (void)adc; ++data_reads; return sample; }
 void dev_heater_init(void) { heater_duty = 0; }
 void dev_heater_set_power(uint16_t duty) { heater_duty = duty; }
 void dev_heater_off(void) { heater_duty = 0; }
+/* app_thermal_step 的测距避让判定所需的桩：测试环境无测距 */
+bool measure_round_active(void) { return false; }
 
 int main(void)
 {
@@ -36,14 +38,17 @@ int main(void)
     calibration_busy = false;
     bsp_adc_init();
 
-    /* 正常采样保留原有滤波、换算和加热行为。 */
+    /* 正常采样保留原有滤波、换算和加热行为。
+     * 当前硬件：NTC(R72) 在上臂 -> raw 越大温度越高；
+     * 电池分压 R9=10K/R13=20K -> x1.5。 */
     assert(bsp_adc_read_filtered(BSP_NTC_ADC_CH) == 3500U);
-    assert(bsp_ntc_temperature_c10() == -101);
-    sample = 1655U;
+    assert(bsp_ntc_temperature_c10() == 709); /* 3500 -> 1702.9Ω -> +71.0℃ */
+    sample = 3310U;
     assert(bsp_battery_mv() == 4000U);
-    sample = 3500U;
+    sample = 864U; /* 864 -> 37.4kΩ -> -2.0℃（快速升温区） */
     app_thermal_step(4000U);
     assert(heater_duty == 350U);
+    sample = 3500U;
 
     /* 旧数据仍为低温时转换超时：不能复用旧值维持加热。 */
     timeout = true;

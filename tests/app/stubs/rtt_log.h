@@ -15,12 +15,24 @@ void rtt_raw_hex(const char* source, const uint8_t* data, size_t len);
 void rtt_raw_line(const char* source, const char* line, size_t len);
 
 #ifndef ENABLE_DEBUG_LOG
-#define ENABLE_DEBUG_LOG 0
+#define ENABLE_DEBUG_LOG 0 /* 测试默认静默；需要观察日志时 -DENABLE_DEBUG_LOG=1 */
 #endif
 
-/* 测试桩：所有日志统一走 test_log，Release 与 Debug 宏行为一致由被测代码决定 */
-#define LOGI(...) test_log(__VA_ARGS__)
-#define LOGW(...) test_log(__VA_ARGS__)
-#define LOGE(...) test_log(__VA_ARGS__)
+#ifndef LOG_TAG
+#define LOG_TAG "TEST"
+#endif
+
+#if ENABLE_DEBUG_LOG
+/* 测试桩：所有日志统一走 test_log，带与固件一致的 [TAG][级别] 前缀 */
+#define LOGD(...) test_log("[" LOG_TAG "][D] " __VA_ARGS__)
+#define LOGI(...) test_log("[" LOG_TAG "][I] " __VA_ARGS__)
+#define LOGW(...) test_log("[" LOG_TAG "][W] " __VA_ARGS__)
+#define LOGE(...) test_log("[" LOG_TAG "][E] " __VA_ARGS__)
+#else
+#define LOGD(...) ((void)0)
+#define LOGI(...) ((void)0)
+#define LOGW(...) ((void)0)
+#define LOGE(...) ((void)0)
+#endif
 
 #endif

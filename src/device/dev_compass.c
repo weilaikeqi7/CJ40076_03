@@ -8,6 +8,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "CMPS"
+#define LOG_MOD_ID LOG_MOD_ATT
+#include "rtt_log.h"
+
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -276,6 +280,7 @@ void compass_power_ctl(bool on)
     bsp_pwr_compass(on);
     bsp_uart_flush_rx(COMPASS_UART);
     taskEXIT_CRITICAL();
+    LOGI("compass pwr -> %s", on ? "on" : "off");
 }
 
 void compass_init(void)
@@ -296,6 +301,7 @@ void compass_init(void)
         vTaskDelay(pdMS_TO_TICKS(10U));
     }
     bsp_uart_flush_rx(COMPASS_UART);
+    LOGI("compass init done: %s configured", compass_model_name());
 }
 
 static void publish_data(const compass_data_t* data)

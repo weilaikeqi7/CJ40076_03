@@ -169,10 +169,20 @@ else()
 endif()
 message(STATUS "Compass model: ${COMPASS_MODEL_UPPER}")
 
+# 调试日志总开关：按构建类型自动判定 —— Debug 打开，Release 关闭（编译剔除，零开销）。
+# rtt_log.h 另有 NDEBUG 兜底推断，保证脱离 CMake 编译时行为一致。
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    message(STATUS "Debug log: ON (Debug build, RTT output)")
+else()
+    message(STATUS "Debug log: OFF (${CMAKE_BUILD_TYPE} build)")
+endif()
+
 target_compile_definitions(${APP_TARGET} PRIVATE
     N32G4FR
     USE_STDPERIPH_DRIVER
     COMPASS_MODEL=${COMPASS_MODEL_VALUE}
+    $<$<CONFIG:Debug>:ENABLE_DEBUG_LOG=1>
+    $<$<CONFIG:Release>:ENABLE_DEBUG_LOG=0>
 )
 
 # ==============================================================================

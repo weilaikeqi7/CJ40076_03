@@ -6,6 +6,10 @@
 
 #include "n32g4fr.h"
 
+#define LOG_TAG "BSP"
+#define LOG_MOD_ID LOG_MOD_BSP
+#include "rtt_log.h"
+
 #include <math.h>
 #include <stdbool.h>
 
@@ -60,6 +64,7 @@ void bsp_adc_init(void)
 
     if (timeout == 0U)
     {
+        LOGE("adc init FAILED: RDY timeout");
         return;
     }
 
@@ -69,6 +74,14 @@ void bsp_adc_init(void)
     {
     }
     adc_ready = timeout != 0U;
+    if (!adc_ready)
+    {
+        LOGE("adc init FAILED: calibration timeout");
+    }
+    else
+    {
+        LOGI("adc ready (calibrated)");
+    }
 }
 
 uint16_t bsp_adc_read_raw(uint8_t channel)

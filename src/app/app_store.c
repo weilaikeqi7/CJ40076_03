@@ -7,6 +7,10 @@
 #include "app_config.h"
 #include "dev_storage.h"
 
+#define LOG_TAG "STOR"
+#define LOG_MOD_ID LOG_MOD_STORE
+#include "rtt_log.h"
+
 #include <string.h>
 
 #define STORE_MAGIC     0x43004A56UL /* "CJ"V 参数区标识 */
@@ -54,6 +58,7 @@ static void store_defaults(void)
 static bool store_commit(void)
 {
     store_record_t rec = {0};
+    bool ok;
 
     rec.magic    = STORE_MAGIC;
     rec.count    = cache_count;
@@ -63,7 +68,12 @@ static bool store_commit(void)
     rec.reserved = (uint16_t)COMPASS_MODEL;
     rec.crc16    = crc16_ccitt((const uint8_t*)&rec, offsetof(store_record_t, crc16));
 
-    return dev_storage_write_record(&rec, sizeof(rec));
+    ok = dev_storage_write_record(&rec, sizeof(rec));
+    if (!ok)
+    {
+        LOGE("flash write FAILED (count=%lu)", (unsigned long)cache_count);
+    }
+    return ok;
 }
 
 void store_init(void)
@@ -87,17 +97,20 @@ void store_init(void)
         else
         {
             /* 旧记录没有型号标记，型号不匹配时保留计数并恢复当前型号默认补偿。 */
-            if (!store_commit())
-            {
-            }
+            LOGW("record model %u != cur %u, offsets reset to defaults",
+                 (unsigned)rec.reserved, (unsigned)COMPASS_MODEL);
+            (void)store_commit();
         }
+        LOGI("loaded: count=%lu pit=%d hit=%d her=%d",
+             (unsigned long)cache_count, (int)cache_offsets.pit_c01,
+             (int)cache_offsets.hit_c01, (int)cache_offsets.her_c01);
     }
     else
     {
         store_defaults();
-        if (!store_commit())
-        {
-        }
+        LOGW("bad record (magic=0x%08lX crc=0x%04X), defaults restored",
+             (unsigned long)rec.magic, (unsigned)rec.crc16);
+        (void)store_commit();
     }
 }
 
@@ -117,6 +130,7 @@ bool store_save_count(void)
     {
         return false;
     }
+    LOGD("count saved: %lu", (unsigned long)cache_count);
     return true;
 }
 
@@ -132,5 +146,7 @@ bool store_save_offsets(const app_offsets_t* offsets)
     {
         return false;
     }
+    LOGI("offsets saved: pit=%d hit=%d her=%d", (int)offsets->pit_c01,
+         (int)offsets->hit_c01, (int)offsets->her_c01);
     return true;
 }

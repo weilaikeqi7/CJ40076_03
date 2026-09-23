@@ -8,6 +8,11 @@
 #include "dev_ranger.h"
 #include "FreeRTOS.h"
 #include "task.h"
+
+#define LOG_TAG "MEAS"
+#define LOG_MOD_ID LOG_MOD_MEAS
+#include "rtt_log.h"
+
 #include <string.h>
 
 typedef enum
@@ -86,6 +91,15 @@ static void round_publish(void)
         requested_running = state != ST_IDLE;
     }
     taskEXIT_CRITICAL();
+
+    /* 轮次结果（临界区外打印）：结束原因/帧数/近远目标/耗时 */
+    LOGI("round %lu done: %s frames=%u n=%s%lumm f=%s%lumm t=%lums",
+         (unsigned long)working.round_id, publish_reason, (unsigned)frame_count,
+         working.near_valid ? "" : "-",
+         working.near_valid ? (unsigned long)working.near_mm : 0UL,
+         working.far_valid ? "" : "-",
+         working.far_valid ? (unsigned long)working.far_mm : 0UL,
+         (unsigned long)(working.publish_tick - working.start_tick));
 }
 
 static void round_finalize(void)
@@ -145,6 +159,7 @@ void measure_set_mode(meas_mode_t new_mode)
     clear_requested = true;
     request_generation++;
     taskEXIT_CRITICAL();
+    LOGD("req: set mode=%u", (unsigned)new_mode);
 }
 
 void measure_stop(void)
@@ -154,6 +169,7 @@ void measure_stop(void)
     clear_requested = true;
     request_generation++;
     taskEXIT_CRITICAL();
+    LOGI("req: stop");
 }
 
 void measure_trigger(void)
@@ -173,6 +189,7 @@ void measure_trigger(void)
     }
     request_generation++;
     taskEXIT_CRITICAL();
+    LOGI("req: trigger run=%d", requested_running ? 1 : 0);
 }
 
 void measure_poll(void)
@@ -254,6 +271,10 @@ void measure_poll(void)
         {
         }
         (void)xTaskResumeAll();
+        if (state != ST_COMMAND_WAIT)
+        {
+            LOGW("ranger set multi-target cmd not sent (busy/cancelled)");
+        }
         return;
     }
     if (state == ST_COMMAND_WAIT)
@@ -291,6 +312,12 @@ void measure_poll(void)
         (void)xTaskResumeAll();
         if (state == ST_ROUND)
         {
+            LOGD("single cmd sent, round=%lu att=%d", (unsigned long)next_round_id,
+                 working.attitude_valid ? 1 : 0);
+        }
+        else
+        {
+            LOGD("single cmd not sent (tx gap/cancelled)");
         }
         return;
     }

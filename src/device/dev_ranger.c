@@ -10,6 +10,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "RANG"
+#define LOG_MOD_ID LOG_MOD_RANGER
+#include "rtt_log.h"
+
 #include <string.h>
 
 #define RANGER_UART BSP_UART_RANGER
@@ -130,12 +134,20 @@ static void ranger_handle_frame(uint8_t cmd, const uint8_t* params, uint8_t para
                 item.distance_m = (float)dist_int + (float)dist_frac / 10.0f;
             }
 
+            LOGD("frame: st=0x%02X tgt=%u d=%s%u.%01um", (unsigned)item.status,
+                 (unsigned)item.target_no,
+                 item.distance_m < 0.0f ? "-" : "",
+                 (unsigned)dist_int, (unsigned)dist_frac);
 
             uint8_t next_head = (uint8_t)((range_q_head + 1U) % RANGER_QUEUE_SIZE);
             if (next_head != range_q_tail)
             {
                 range_queue[range_q_head] = item;
                 range_q_head              = next_head;
+            }
+            else
+            {
+                LOGW("range queue full, frame dropped");
             }
         }
         break;
@@ -157,6 +169,9 @@ static void ranger_handle_frame(uint8_t cmd, const uint8_t* params, uint8_t para
             selfcheck_result.power_5v6_ok  = (s0 & 0x01U) != 0U;
             selfcheck_result.tick          = now;
             selfcheck_new                  = true;
+
+            LOGI("selfcheck: echo=%u s1=0x%02X s0=0x%02X", (unsigned)params[1],
+                 (unsigned)s1, (unsigned)s0);
         }
         break;
 
@@ -164,6 +179,7 @@ static void ranger_handle_frame(uint8_t cmd, const uint8_t* params, uint8_t para
         if (param_len >= 4U)
         {
             last_error = params[3]; /* Status1 位图，非 0xFF 即有部件异常 */
+            LOGW("device error report: status1=0x%02X", (unsigned)last_error);
         }
         break;
 
@@ -232,6 +248,8 @@ void ranger_poll(void)
                 }
                 else
                 {
+                    LOGW("frame checksum/dev err, resync (sum=%02X want=%02X)",
+                         (unsigned)sum, (unsigned)frame[total - 1U]);
                 }
                 index = 0U;
             }
@@ -276,6 +294,8 @@ void ranger_init(void)
     /* POWER_ON 拉高后约 1.5s 驱动电容充电完成 */
     vTaskDelay(pdMS_TO_TICKS(1600U));
     bsp_uart_flush_rx(RANGER_UART);
+    LOGI("ranger up: uart=%u baud=%u, 1.6s warmup done", (unsigned)RANGER_UART,
+         (unsigned)RANGER_BAUD);
 
     range_q_head  = 0U;
     range_q_tail  = 0U;

@@ -10,6 +10,10 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#define LOG_TAG "ATT"
+#define LOG_MOD_ID LOG_MOD_ATT
+#include "rtt_log.h"
+
 static app_offsets_t offsets = {
     .pit_c01 = APP_DEFAULT_PIT_C01,
     .hit_c01 = APP_DEFAULT_HIT_C01,
@@ -36,6 +40,13 @@ void attitude_update(void)
 
     if (compass->tick_angle == 0U)
     {
+        /* 首帧到达前只提示一次，避免 10ms 轮询刷屏 */
+        static bool s_warned = false;
+        if (!s_warned)
+        {
+            s_warned = true;
+            LOGW("no compass angle frames yet");
+        }
         last_frame_tick = 0U;
         return;
     }
@@ -101,9 +112,13 @@ void attitude_set_offsets(const app_offsets_t* in)
     taskENTER_CRITICAL();
     offsets = *in;
     taskEXIT_CRITICAL();
+    LOGD("offsets apply: pit=%d hit=%d her=%d", (int)in->pit_c01,
+         (int)in->hit_c01, (int)in->her_c01);
 }
 
 void attitude_load_offsets(void)
 {
     store_get_offsets(&offsets);
+    LOGI("offsets loaded: pit=%d hit=%d her=%d", (int)offsets.pit_c01,
+         (int)offsets.hit_c01, (int)offsets.her_c01);
 }
