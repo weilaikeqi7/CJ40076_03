@@ -92,14 +92,18 @@ static void round_publish(void)
     }
     taskEXIT_CRITICAL();
 
+#if ENABLE_DEBUG_LOG
     /* 轮次结果（临界区外打印）：结束原因/帧数/近远目标/耗时 */
-    LOGI("round %lu done: %s frames=%u n=%s%lumm f=%s%lumm t=%lums",
-         (unsigned long)working.round_id, publish_reason, (unsigned)frame_count,
-         working.near_valid ? "" : "-",
-         working.near_valid ? (unsigned long)working.near_mm : 0UL,
-         working.far_valid ? "" : "-",
-         working.far_valid ? (unsigned long)working.far_mm : 0UL,
-         (unsigned long)(working.publish_tick - working.start_tick));
+    {
+        char dgn[LOG_MM_BUF_SIZE];
+        char dgf[LOG_MM_BUF_SIZE];
+        LOGI("round %lu done: %s frames=%u n=%s f=%s t=%lums",
+             (unsigned long)working.round_id, publish_reason, (unsigned)frame_count,
+             log_mm(dgn, sizeof(dgn), working.near_mm, working.near_valid ? 1 : 0),
+             log_mm(dgf, sizeof(dgf), working.far_mm, working.far_valid ? 1 : 0),
+             (unsigned long)(working.publish_tick - working.start_tick));
+    }
+#endif
 }
 
 static void round_finalize(void)

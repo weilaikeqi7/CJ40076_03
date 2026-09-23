@@ -88,6 +88,9 @@ static bool ranger_try_send(uint8_t cmd, const uint8_t* params, uint8_t param_le
     bsp_uart_write(RANGER_UART, frame, (size_t)(6U + param_len));
     last_tx_tick = xTaskGetTickCount();
     tx_started = true;
+
+    /* 原始发送帧（含帧头/长度/设备码/命令码/参数/校验和） */
+    RANG_RAW_HEX("tx:", frame, (size_t)(6U + param_len));
     return true;
 }
 
@@ -134,10 +137,18 @@ static void ranger_handle_frame(uint8_t cmd, const uint8_t* params, uint8_t para
                 item.distance_m = (float)dist_int + (float)dist_frac / 10.0f;
             }
 
-            LOGD("frame: st=0x%02X tgt=%u d=%s%u.%01um", (unsigned)item.status,
-                 (unsigned)item.target_no,
-                 item.distance_m < 0.0f ? "-" : "",
-                 (unsigned)dist_int, (unsigned)dist_frac);
+            /* 无效帧（整数部分 0xFFFF）显式标注 OOR，不能把 65535 当成真实距离 */
+            if (item.distance_m < 0.0f)
+            {
+                RANG_PARSED("dist: st=0x%02X tgt=%u d=OOR", (unsigned)item.status,
+                            (unsigned)item.target_no);
+            }
+            else
+            {
+                RANG_PARSED("dist: st=0x%02X tgt=%u d=%u.%01um", (unsigned)item.status,
+                            (unsigned)item.target_no, (unsigned)dist_int,
+                            (unsigned)dist_frac);
+            }
 
             uint8_t next_head = (uint8_t)((range_q_head + 1U) % RANGER_QUEUE_SIZE);
             if (next_head != range_q_tail)
@@ -170,8 +181,17 @@ static void ranger_handle_frame(uint8_t cmd, const uint8_t* params, uint8_t para
             selfcheck_result.tick          = now;
             selfcheck_new                  = true;
 
-            LOGI("selfcheck: echo=%u s1=0x%02X s0=0x%02X", (unsigned)params[1],
-                 (unsigned)s1, (unsigned)s0);
+            /* 解析后的自检状态：各部件逐项结果 */
+            RANG_PARSED("selfcheck: echo=%u fpga=%d laser=%d mainwave=%d echo=%d bias_on=%d bias_ok=%d temp_ok=%d p5v6_ok=%d",
+                        (unsigned)params[1],
+                        selfcheck_result.fpga_ok ? 1 : 0,
+                        selfcheck_result.laser_on ? 1 : 0,
+                        selfcheck_result.main_wave ? 1 : 0,
+                        selfcheck_result.echo ? 1 : 0,
+                        selfcheck_result.bias_on ? 1 : 0,
+                        selfcheck_result.bias_ok ? 1 : 0,
+                        selfcheck_result.temp_ok ? 1 : 0,
+                        selfcheck_result.power_5v6_ok ? 1 : 0);
         }
         break;
 
@@ -241,6 +261,9 @@ void ranger_poll(void)
                 {
                     sum = (uint8_t)(sum + frame[i]);
                 }
+
+                /* 原始接收帧（整帧，含校验字节） */
+                RANG_RAW_HEX("rx:", frame, total);
 
                 if (sum == frame[total - 1U] && frame[3] == RANGER_DEV)
                 {

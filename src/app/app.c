@@ -139,18 +139,17 @@ static void power_apply(void)
         need_gnss    = false;
     }
 
+    /* 电源实际动作由驱动层打印（dev_compass.c / dev_gnss.c），此处不重复输出 */
     if (need_compass != compass_on)
     {
         compass_power_ctl(need_compass);
         compass_on = need_compass;
-        LOGD("compass pwr -> %s", need_compass ? "on" : "off");
     }
 
     if (need_gnss != gnss_on)
     {
         gnss_power_ctl(need_gnss);
         gnss_on = need_gnss;
-        LOGD("gnss pwr -> %s", need_gnss ? "on" : "off");
     }
 }
 
@@ -177,6 +176,8 @@ static void mode_switch_next(void)
 
 static void on_measure_published(const measure_result_t* res)
 {
+    uint32_t count_after;
+
     taskENTER_CRITICAL();
     if (!measure_result_is_current(res))
     {
@@ -184,19 +185,24 @@ static void on_measure_published(const measure_result_t* res)
         LOGD("meas: rd=%lu cancelled, skip publish", (unsigned long)res->round_id);
         return;
     }
-    store_set_count_ram(store_get_count() + 1U); /* 与按键清零互斥 */
+    count_after = store_get_count() + 1U;
+    store_set_count_ram(count_after); /* 与按键清零互斥 */
     taskEXIT_CRITICAL();
 
+#if ENABLE_DEBUG_LOG
+    /* 距离字段渲染缓冲（无效距离输出 "--" 而非 0） */
+    char dbgn[LOG_MM_BUF_SIZE];
+    char dbgf[LOG_MM_BUF_SIZE];
+
     /* 测试核对主数据行：模式/轮次/姿态快照/近远目标距离/计数（临界区外打印） */
-    LOGI("meas: %s rd=%lu h=%ld.%02ld p=%ld.%02ld n=%s%lumm f=%s%lumm cnt=%lu",
+    LOGI("meas: %s rd=%lu h=%ld.%02ld p=%ld.%02ld n=%s f=%s cnt=%lu",
          mode_name(res->mode), (unsigned long)res->round_id,
          c01_int(res->heading_c01), c01_frac(res->heading_c01),
          c01_int(res->pitch_c01), c01_frac(res->pitch_c01),
-         res->near_valid ? "" : "-",
-         res->near_valid ? (unsigned long)res->near_mm : 0UL,
-         res->far_valid ? "" : "-",
-         res->far_valid ? (unsigned long)res->far_mm : 0UL,
-         (unsigned long)store_get_count());
+         log_mm(dbgn, sizeof(dbgn), res->near_mm, res->near_valid ? 1 : 0),
+         log_mm(dbgf, sizeof(dbgf), res->far_mm, res->far_valid ? 1 : 0),
+         (unsigned long)count_after);
+#endif
 
     if (res->mode == MEAS_MODE_MULTI || res->mode == MEAS_MODE_TEST)
     {
@@ -263,8 +269,9 @@ static void on_measure_published(const measure_result_t* res)
 
 static void handle_key(const app_key_event_t* evt)
 {
-    /* 按键事件统一记录（测试人机交互核对用；校准页连发事件会以 10Hz 出现） */
-    LOGI("key: evt=0x%04X arg=%u", (unsigned)evt->evt, (unsigned)evt->arg);
+    /* 按键事件记录：校准页按住连发时每 100ms 一次，故用 DEBUG 级，
+     * 默认 LOG_LEVEL=DEBUG 下可见，抬高阈值即可屏蔽连发噪声。 */
+    LOGD("key: evt=0x%04X arg=%u", (unsigned)evt->evt, (unsigned)evt->arg);
 
     /* 长按关机优先级最高（任何页面）：触发整机软关机下电流程 */
     if ((evt->evt & APP_KEY_EVT_POWER_LONG) != 0U)

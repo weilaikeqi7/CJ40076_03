@@ -227,11 +227,27 @@ static void gnss_handle_rmc(char* line)
     }
 
     gnss_data.tick_rmc = xTaskGetTickCount();
+
+    /* 解析后的 RMC 数据（日期/时间/速度/航向；无定位时明确标注） */
+    if (!gnss_data.valid || fields[3][0] == '\0' || fields[5][0] == '\0')
+    {
+        GNSS_PARSED("rmc: no fix (status=%c)", fields[2][0] != '\0' ? fields[2][0] : '?');
+    }
+    else
+    {
+        GNSS_PARSED("rmc: lat=%.5f lon=%.5f spd=%.1fkm/h crs=%.1f utc=%02u:%02u:%02u",
+                    gnss_data.latitude, gnss_data.longitude,
+                    (double)gnss_data.speed_kmh, (double)gnss_data.course_deg,
+                    (unsigned)gnss_data.utc_hour, (unsigned)gnss_data.utc_min,
+                    (unsigned)gnss_data.utc_sec);
+    }
 }
 
 /** $xxGGA,UTC,LAT,NS,LON,EW,QUAL,NUMSV,HDOP,ALT,M,GEOID,M,AGE,REFID*cs */
 static void gnss_handle_gga(char* line, uint32_t generation)
 {
+    /* 上一次输出的定位质量档：仅在变化时打印，避免 10Hz GGA 刷屏 */
+    static int s_prev_q = -1;
     char*      fields[16];
     int        n = nmea_split(line, fields, 16);
     gnss_fix_t fix_quality;
@@ -291,22 +307,21 @@ static void gnss_handle_gga(char* line, uint32_t generation)
     gnss_data.tick_gga = tick_gga;
     taskEXIT_CRITICAL();
 
-    /* 定位状态变化才打印（避免 10Hz GGA 刷屏）：测试时核对定位与精度 */
+    /* 解析后的 GGA 数据：定位质量档变化时才输出，避免 10Hz 刷屏。
+     * 需要逐帧核对精度时可把 s_prev_q 比较改为无条件输出。 */
+    if ((int)gnss_data.fix_quality != s_prev_q)
     {
-        static int s_prev_q = -1;
-        if ((int)gnss_data.fix_quality != s_prev_q)
+        s_prev_q = (int)gnss_data.fix_quality;
+        if (has_position)
         {
-            s_prev_q = (int)gnss_data.fix_quality;
-            if (has_position)
-            {
-                LOGI("fix q=%d: sats=%u hdop=%.1f lat=%.5f lon=%.5f alt=%.1f",
-                     s_prev_q, (unsigned)sats_used, (double)hdop,
-                     latitude, longitude, (double)altitude_m);
-            }
-            else
-            {
-                LOGI("fix lost: q=%d sats=%u", s_prev_q, (unsigned)sats_used);
-            }
+            GNSS_PARSED("gga: q=%d sats=%u hdop=%.2f alt=%.1fm lat=%.5f lon=%.5f",
+                        (int)fix_quality, (unsigned)sats_used, (double)hdop,
+                        (double)altitude_m, latitude, longitude);
+        }
+        else
+        {
+            GNSS_PARSED("gga: no fix q=%d sats=%u hdop=%.2f", (int)fix_quality,
+                        (unsigned)sats_used, (double)hdop);
         }
     }
 }
@@ -315,7 +330,9 @@ static void gnss_handle_line(char* line, int len, uint32_t generation)
 {
     bool powered;
 
-    /* 原始行先打印，再做校验；校验失败的原始数据也能用于定位链路问题。 */
+    /* 原始行先打印，再做校验；校验失败的原始数据也能用于定位链路问题。
+     * NMEA 为文本协议，直接输出 %s 原文（$xxGGA,...*hh 可读）。 */
+    GNSS_RAW_LINE("rx: %s", line);
 
     if (!nmea_checksum_ok(line, len))
     {
@@ -353,7 +370,7 @@ static void gnss_handle_line(char* line, int len, uint32_t generation)
  */
 static void gnss_send_cmd(const char* cmd)
 {
-    LOGD("cfg tx: %s", cmd);
+    GNSS_RAW_LINE("tx: %s", cmd);
     bsp_uart_write(GNSS_UART, cmd, strlen(cmd));
 }
 

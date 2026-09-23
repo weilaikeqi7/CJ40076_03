@@ -27,6 +27,36 @@ static volatile bool s_powered;
 static TickType_t s_ready_tick;
 static bool s_settling; /* 就绪后锁存，避免长期运行跨半个 Tick 周期被误判为未上电。 */
 
+/* ---------- 原始/解析数据打印暂存 ----------
+ * compass_poll 的整段解析位于临界区内，而日志格式化（vsnprintf 带浮点）
+ * 耗时可达数百微秒，在临界区内执行会屏蔽中断并导致 GNSS 串口字节丢失。
+ * 因此临界区内只把待打印内容拷入以下暂存槽，退出临界区后再统一输出。 */
+#define CMPS_DBG_RAW_MAX 32U
+/** 解析角度日志的节流周期（ms）：模块广播可达 100Hz，全量输出会淹没其它日志 */
+#define CMPS_ANGLE_LOG_MS 100U
+
+static uint8_t      s_dbg_raw[CMPS_DBG_RAW_MAX];
+static size_t       s_dbg_raw_len;   /* 0 = 本帧不打印（未识别/超长） */
+static compass_data_t s_dbg_angle;
+static bool         s_dbg_angle_new;
+static TickType_t   s_dbg_angle_tick;
+static compass_cal_state_t s_dbg_cal;
+static bool         s_dbg_cal_new;
+
+/** 暂存一帧原始收发字节（仅临界区内调用；超长帧不暂存） */
+static void dbg_keep_raw(const uint8_t* data, size_t len)
+{
+    if (len <= CMPS_DBG_RAW_MAX)
+    {
+        memcpy(s_dbg_raw, data, len);
+        s_dbg_raw_len = len;
+    }
+    else
+    {
+        s_dbg_raw_len = 0U;
+    }
+}
+
 /* 命令时序由按键任务逐步推进，等待期间各任务仍能按期打卡。 */
 typedef struct
 {
@@ -246,6 +276,9 @@ void compass_step(void)
     s_sent_tick = xTaskGetTickCount();
     s_wait_ticks = pdMS_TO_TICKS(step->wait_ms);
     (void)xTaskResumeAll();
+
+    /* 原始发送命令（已恢复调度，可安全打印） */
+    CMPS_RAW_HEX("tx:", step->bytes, step->len);
 }
 
 const char* compass_model_name(void)
@@ -293,6 +326,11 @@ void compass_init(void)
     compass_power_ctl(true);
     memset(&s_cal, 0, sizeof(s_cal));
     s_cal.cal_score = -1.0f;
+    s_dbg_raw_len   = 0U;
+    s_dbg_angle_new = false;
+    s_dbg_cal_new   = false;
+    memset(&s_dbg_angle, 0, sizeof(s_dbg_angle));
+    memset(&s_dbg_cal, 0, sizeof(s_dbg_cal));
     /* 上电已排队配置命令；运行阶段通过 compass_step() 逐步完成。 */
     /* 启动自检在开启看门狗之前运行，使用相同的非阻塞序列推进。 */
     while (compass_is_busy())
@@ -435,6 +473,10 @@ void compass_poll(void)
                 if (next.heading < 0) next.heading += 360.0f;
                 next.tick_angle = xTaskGetTickCount();
                 publish_data(&next);
+                /* 暂存原始帧与解析结果，退出临界区后打印 */
+                dbg_keep_raw(s_rx, 11U);
+                s_dbg_angle     = next;
+                s_dbg_angle_new = true;
             }
 #else
 #if COMPASS_MODEL == COMPASS_MODEL_MCG505
@@ -483,18 +525,64 @@ void compass_poll(void)
                     continue;
                 }
             }
+            /* 暂存 CRC 正确的整帧原始数据 */
+            dbg_keep_raw(s_rx, len);
 #if COMPASS_MODEL == COMPASS_MODEL_MCG505
             if (s_rx[3] == 0)
             {
-                handle_packet(s_rx[4], s_rx + 5, len - 7);
+                uint8_t cmd = s_rx[4];
+                handle_packet(cmd, s_rx + 5, len - 7);
+                /* 6=角度数据帧（高频广播，只暂存角度）；
+                 * 0x12=采样计数、0x13=评分（低频，仅校准期间出现）。 */
+                if (cmd == 6U)
+                {
+                    s_dbg_angle     = s_data;
+                    s_dbg_angle_new = true;
+                }
+                else
+                {
+                    s_dbg_cal     = s_cal;
+                    s_dbg_cal_new = true;
+                }
             }
 #else
             handle_packet(s_rx[2], s_rx + 3, len - 5);
+            s_dbg_angle     = s_data;
+            s_dbg_angle_new = true;
+            s_dbg_cal       = s_cal;
+            s_dbg_cal_new   = true;
 #endif
 #endif
             drop_rx(len);
         }
         taskEXIT_CRITICAL();
+
+        /* 已退出临界区，此处格式化打印不会屏蔽中断、不影响串口接收 */
+        if (s_dbg_raw_len != 0U)
+        {
+            CMPS_RAW_HEX("rx:", s_dbg_raw, s_dbg_raw_len);
+            s_dbg_raw_len = 0U;
+        }
+        if (s_dbg_angle_new)
+        {
+            /* 模块持续高频广播（可达 100Hz），按 100ms 节流输出，
+             * 否则角度行会淹没其余日志；需要逐帧核对时改小该周期。 */
+            TickType_t now = xTaskGetTickCount();
+            s_dbg_angle_new = false;
+            if ((TickType_t)(now - s_dbg_angle_tick) >= pdMS_TO_TICKS(CMPS_ANGLE_LOG_MS))
+            {
+                s_dbg_angle_tick = now;
+                CMPS_PARSED("angle: h=%.2f p=%.2f r=%.2f", (double)s_dbg_angle.heading,
+                            (double)s_dbg_angle.pitch, (double)s_dbg_angle.roll);
+            }
+        }
+        if (s_dbg_cal_new)
+        {
+            s_dbg_cal_new = false;
+            CMPS_PARSED("cal data: samples=%u score=%.3f valid=%d",
+                        (unsigned)s_dbg_cal.sample_count, (double)s_dbg_cal.cal_score,
+                        s_dbg_cal.score_valid ? 1 : 0);
+        }
     }
 }
 
