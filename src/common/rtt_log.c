@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define RTT_UP_BUF_SIZE 512U
+#define RTT_UP_BUF_SIZE 4096U
 
 typedef struct
 {
@@ -90,7 +90,7 @@ void rtt_write(const char* str)
 
 void rtt_printf(const char* fmt, ...)
 {
-    char    buf[128];
+    char    buf[256];
     va_list args;
 
     va_start(args, fmt);
