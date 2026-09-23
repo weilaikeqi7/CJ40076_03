@@ -198,6 +198,8 @@ static void draw_pitch(int32_t pitch_c01, bool valid)
     lcd_symbol(LCD_DOT_MID, true);
     put_digit(27, (int8_t)frac);
 
+    /* 负号只取决于原始值是否为负：显示位数截断到 0.1° 后仍保留负号，
+     * "-0.0" 表示"负的极小值"，比显示成 "0.0" 更准确。 */
     lcd_symbol(LCD_SYM_MINUS_MID, pitch_c01 < 0);
     lcd_symbol(LCD_DEG_MID, true);
     lcd_symbol(LCD_SYM_MID_P, true);
@@ -540,8 +542,9 @@ void display_render(const disp_state_t* s)
             }
 
             {
-                uint32_t elev_x1 =
-                    (uint32_t)((tgt->altitude_m < 0.0f) ? -tgt->altitude_m : tgt->altitude_m) * 10U;
+                /* 先乘 10 再取整：直接对浮点取整会丢掉小数位（12.3m 显示成 12.0m） */
+                float    alt_abs = (tgt->altitude_m < 0.0f) ? -tgt->altitude_m : tgt->altitude_m;
+                uint32_t elev_x1 = (uint32_t)(alt_abs * 10.0f + 0.5f);
                 draw_x4_1(LCD_HISEG_ELEV, 17, LCD_DOT_BOT, elev_x1, t_ok);
             }
         }
@@ -561,10 +564,10 @@ void display_render(const disp_state_t* s)
             }
 
             {
-                uint32_t elev_x1 =
-                    (uint32_t)((s->self.altitude_m < 0.0f) ? -s->self.altitude_m
-                                                           : s->self.altitude_m) *
-                    10U;
+                /* 同上：先乘 10 再取整，保留高程小数位 */
+                float    alt_abs = (s->self.altitude_m < 0.0f) ? -s->self.altitude_m
+                                                               : s->self.altitude_m;
+                uint32_t elev_x1 = (uint32_t)(alt_abs * 10.0f + 0.5f);
                 draw_x4_1(LCD_HISEG_ELEV, 17, LCD_DOT_BOT, elev_x1, s->self_valid);
             }
         }

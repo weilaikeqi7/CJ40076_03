@@ -66,9 +66,6 @@ void lcd_set_raw(uint8_t y_pin, bool on);
  *  须先初始化；发送期间不得由其他任务改帧缓冲或切换屏电源。 */
 void lcd_flush(void);
 
-/** 帧缓冲直接访问（高级用法），随后调用 lcd_flush 生效 */
-uint8_t* lcd_frame_buffer(void);
-
 #ifdef __cplusplus
 }
 #endif

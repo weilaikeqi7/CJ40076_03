@@ -34,6 +34,19 @@ void bsp_iwdg_init(uint32_t timeout_ms)
     /* 3. 设定 12 位重装载倒计数值 */
     IWDG_CntReload((uint16_t)reload);
 
+    /* 同步等待预分频器与重装载寄存器更新完成：LSI 异步时钟域，
+     * 写入后硬件需数个 LSI 周期搬运，期间 PVU/RVU 置位。
+     * 不等待就直接启动，可能以未生效的默认值（约 0.4ms 超时）运行，
+     * 导致看门狗立即复位。低温下 LSI 频率漂移会进一步拉长该窗口。 */
+    {
+        uint32_t guard = 100000U;
+        while ((IWDG_GetStatus(IWDG_PVU_FLAG) != RESET ||
+                IWDG_GetStatus(IWDG_CRVU_FLAG) != RESET) &&
+               (--guard > 0U))
+        {
+        }
+    }
+
     /* 4. 首次装载计数值 (写入 0xAAAA) */
     IWDG_ReloadKey();
 

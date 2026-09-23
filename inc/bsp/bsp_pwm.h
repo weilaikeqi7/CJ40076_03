@@ -31,12 +31,6 @@ void bsp_pwm_init(void);
  */
 void bsp_pwm_set_duty(uint16_t permille);
 
-/**
- * @brief 选择最大请求占空比或关闭（等价 duty 1000/0）。
- * @param on true 设置 1000‰ 请求值，false 设置 0‰；须先初始化。
- */
-void bsp_pwm_set(bool on);
-
 #ifdef __cplusplus
 }
 #endif

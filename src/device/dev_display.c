@@ -167,8 +167,3 @@ void lcd_flush(void)
         }
     }
 }
-
-uint8_t* lcd_frame_buffer(void)
-{
-    return lcd_frame;
-}

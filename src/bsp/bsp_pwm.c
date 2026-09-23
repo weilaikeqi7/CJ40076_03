@@ -79,8 +79,3 @@ void bsp_pwm_set_duty(uint16_t permille)
     }
     TIM_SetCmp1(TIM4, (uint16_t)((uint32_t)pwm_arr * permille / 1000U));
 }
-
-void bsp_pwm_set(bool on)
-{
-    bsp_pwm_set_duty(on ? 1000U : 0U);
-}

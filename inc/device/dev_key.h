@@ -3,8 +3,8 @@
  * @brief 面板按键设备驱动（PA4 模式键、PA5 电源键，封装硬件配置与 30ms 滤波消抖）
  *
  * 职责边界：
- *   - 负责两路轻触按键的 GPIO 上拉输入初始化、电平采样与 30ms 防抖滤波；
- *   - 提供稳定的物理按键按下状态，供应用层 app_key 状态机提取单击/长按/多击/双键事件。
+ *   - 负责两路轻触按键的 GPIO 上拉输入初始化与瞬时电平采样；
+ *   - 消抖与单击/长按/多击/双键判定由应用层 app_key 状态机统一完成。
  */
 #ifndef DEV_KEY_H
 #define DEV_KEY_H
@@ -32,14 +32,6 @@ bool dev_key_raw_mode_pressed(void);
  * @return true 按下（低电平），false 未按（高电平）
  */
 bool dev_key_raw_power_pressed(void);
-
-/**
- * @brief 周期性采样并执行 30ms 稳定消抖滤波（由 10ms 按键任务周期调用）
- * @param[out] power_down 电源键稳定状态，true 为按下；可为 NULL。
- * @param[out] mode_down 模式键稳定状态，true 为按下；可为 NULL。
- * @note 初始化后由单一任务每 10ms 调用；周期改变会改变实际消抖时间。
- */
-void dev_key_scan_debounce(bool* power_down, bool* mode_down);
 
 #ifdef __cplusplus
 }
