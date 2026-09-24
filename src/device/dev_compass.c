@@ -115,7 +115,7 @@ static const command_step_t s_setup[] = {
 
 static const command_step_t s_reset[] = {
     /* 恢复出厂校准参数(0x14)，CRC=7291 */
-    {{0xAA, 0x55, 7, 0, 0x14, 0x72, 0x91}, 7, 100},
+    {{0xAA, 0x55, 7, 0, 0x14, 0x72, 0x91}, 7, 5000},
 };
 #endif
 
