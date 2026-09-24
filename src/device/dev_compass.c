@@ -321,7 +321,7 @@ void compass_init(void)
 #if COMPASS_MODEL == COMPASS_MODEL_JY901B
     bsp_uart_init(COMPASS_UART, 9600U);
 #else
-    bsp_uart_init(COMPASS_UART, 115200U);
+    bsp_uart_init(COMPASS_UART, 38400U);
 #endif
     compass_power_ctl(true);
     memset(&s_cal, 0, sizeof(s_cal));

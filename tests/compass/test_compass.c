@@ -144,7 +144,7 @@ static void fixture(void)
     compass_init();
     CHECK(power_on && power_calls == 1 && flush_calls == 2 && init_calls == 1);
     CHECK(critical_depth == 0);
-    CHECK(baud_rate == (COMPASS_MODEL == 1 ? 9600U : 115200U));
+    CHECK(baud_rate == (COMPASS_MODEL == 1 ? 9600U : 38400U));
     CHECK(strcmp(compass_model_name(), COMPASS_MODEL == 1 ? "JY901B" :
                  COMPASS_MODEL == 2 ? "MCP406" : "MCG505") == 0);
     end = expect_trace(setup, COUNT(setup), pdMS_TO_TICKS(500));

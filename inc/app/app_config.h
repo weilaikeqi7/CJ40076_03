@@ -102,6 +102,37 @@
 /** 冷启动自热时间（秒）：温度 < -15℃ 且电压低于恢复门限时，先按 10% 预热 */
 #define APP_HEATER_PREWARM_SEC      5U
 
+/* --------------------- 低温验证加热排程（可编译开关） --------------------- */
+/*
+ * 用途：-40℃ 整机验证时，加热丝连续工作 2 小时会耗尽低温电池容量
+ *       （3.5Ω 加热丝在 40% 档约 0.42A，2 小时 0.84Ah，接近 -40℃ 下
+ *        ICR18650 的可用容量）。改为按时间窗口间歇加热。
+ *
+ * 时序（自开机计时，单位分钟）：开10 / 停45 / 开20 / 停40 / 开20 / 之后永久停止
+ *   合计 135 分钟，加热总时长 50 分钟，较连续加热省电约 60%。
+ *   窗口位置已对齐验证检查点（开机、1h、2h 三个时刻均处于加热窗口内）。
+ *
+ * 窗口内仍完整保留温度闭环分档、电压滞环保护、NTC 失效保护与测距避让；
+ * 窗口外仅强制输出 0，不改变任何保护状态。
+ *
+ * 默认关闭：量产固件行为完全不变。启用方式：
+ *   cmake -DENABLE_HEATER_SCHEDULE=ON ...   或   -DENABLE_HEATER_SCHEDULE=1
+ */
+#ifndef ENABLE_HEATER_SCHEDULE
+#define ENABLE_HEATER_SCHEDULE 0
+#endif
+
+#define APP_HEAT_SCHED_ON1_MIN   10U  /* 第 1 段加热 */
+#define APP_HEAT_SCHED_OFF1_MIN  45U  /* 第 1 段停止 */
+#define APP_HEAT_SCHED_ON2_MIN   20U  /* 第 2 段加热（覆盖 1h 检查点） */
+#define APP_HEAT_SCHED_OFF2_MIN  40U  /* 第 2 段停止 */
+#define APP_HEAT_SCHED_ON3_MIN   20U  /* 第 3 段加热（覆盖 2h 检查点） */
+
+/** 排程总时长（分钟）：超过后不再加热 */
+#define APP_HEAT_SCHED_TOTAL_MIN \
+    (APP_HEAT_SCHED_ON1_MIN + APP_HEAT_SCHED_OFF1_MIN + \
+     APP_HEAT_SCHED_ON2_MIN + APP_HEAT_SCHED_OFF2_MIN + APP_HEAT_SCHED_ON3_MIN)
+
 /* ------------------------------ 计数 ------------------------------ */
 #define APP_COUNT_MAX 9999U
 

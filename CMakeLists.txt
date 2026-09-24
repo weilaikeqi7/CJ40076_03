@@ -38,6 +38,10 @@ set(N32_FLOAT_ABI "hard" CACHE STRING "GCC float ABI: hard, softfp, or soft" FOR
 # 功能开关：newlib-nano 浮点打印 (%f) 支持
 option(ENABLE_PRINTF_FLOAT "Enable printf/vsnprintf float formatting in newlib-nano" ON)
 
+# 功能开关：低温验证加热排程（-40℃ 两小时验证时按时间窗口间歇加热省电）
+# 默认关闭，量产固件行为不变。启用：cmake -DENABLE_HEATER_SCHEDULE=ON ...
+option(ENABLE_HEATER_SCHEDULE "Enable -40C validation heater duty schedule" ON)
+
 
 # ==============================================================================
 # 3. 依赖路径与有效性校验
@@ -183,6 +187,7 @@ target_compile_definitions(${APP_TARGET} PRIVATE
     COMPASS_MODEL=${COMPASS_MODEL_VALUE}
     $<$<CONFIG:Debug>:ENABLE_DEBUG_LOG=1>
     $<$<CONFIG:Release>:ENABLE_DEBUG_LOG=0>
+    $<$<BOOL:${ENABLE_HEATER_SCHEDULE}>:ENABLE_HEATER_SCHEDULE=1>
 )
 
 # ==============================================================================

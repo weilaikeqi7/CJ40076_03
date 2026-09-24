@@ -30,6 +30,38 @@ static uint16_t s_cur_duty;
 /** 是否完成初始化（防止上电顺序中先于 TIM4 初始化被调用） */
 static bool     s_inited;
 
+#if ENABLE_HEATER_SCHEDULE
+/** 排程已运行秒数（自 app_thermal_init 起算，本函数每 1s 被调用一次） */
+static uint32_t s_sched_sec;
+/** 上一次的窗口状态，仅用于打印状态翻转 */
+static bool     s_sched_last_on = true;
+
+/**
+ * @brief 低温验证加热排程：判断给定时刻是否处于加热窗口内
+ * @param elapsed_sec 自开机起的秒数
+ * @return true = 允许加热；false = 窗口外（强制停加热）
+ *
+ * 时序（分钟）：开10 / 停45 / 开20 / 停40 / 开20 / 之后永久停止。
+ * 超过 APP_HEAT_SCHED_TOTAL_MIN(135) 后恒为 false。
+ */
+static bool heat_schedule_window(uint32_t elapsed_sec)
+{
+    const uint32_t m    = elapsed_sec / 60U;
+    const uint32_t off1 = APP_HEAT_SCHED_ON1_MIN;                              /*  10 */
+    const uint32_t on2  = off1 + APP_HEAT_SCHED_OFF1_MIN;                      /*  55 */
+    const uint32_t off2 = on2 + APP_HEAT_SCHED_ON2_MIN;                        /*  75 */
+    const uint32_t on3  = off2 + APP_HEAT_SCHED_OFF2_MIN;                      /* 115 */
+    const uint32_t end  = on3 + APP_HEAT_SCHED_ON3_MIN;                        /* 135 */
+
+    if (m < off1) { return true;  }   /*   0~ 10min：加热 */
+    if (m < on2)  { return false; }   /*  10~ 55min：停止 */
+    if (m < off2) { return true;  }   /*  55~ 75min：加热（含 1h 检查点） */
+    if (m < on3)  { return false; }   /*  75~115min：停止 */
+    if (m < end)  { return true;  }   /* 115~135min：加热（含 2h 检查点） */
+    return false;                     /* 135min 之后：永久停止 */
+}
+#endif /* ENABLE_HEATER_SCHEDULE */
+
 /** 档位变化时打印温控决策（t: 0.1℃ 温度，vbat: mV，duty: 千分比） */
 static void thermal_log_duty(int16_t temp_c10, uint32_t vbat_mv, uint16_t duty)
 {
@@ -54,6 +86,15 @@ void app_thermal_init(void)
     s_last_duty    = 0U;
     s_cur_duty     = 0U;
     s_inited       = true;
+#if ENABLE_HEATER_SCHEDULE
+    /* 排程自开机起计时 */
+    s_sched_sec     = 0U;
+    s_sched_last_on = true;
+    LOGI("heat schedule ON: %u/%u/%u/%u/%u min, total %umin",
+         (unsigned)APP_HEAT_SCHED_ON1_MIN, (unsigned)APP_HEAT_SCHED_OFF1_MIN,
+         (unsigned)APP_HEAT_SCHED_ON2_MIN, (unsigned)APP_HEAT_SCHED_OFF2_MIN,
+         (unsigned)APP_HEAT_SCHED_ON3_MIN, (unsigned)APP_HEAT_SCHED_TOTAL_MIN);
+#endif
 }
 
 void app_thermal_off(void)
@@ -127,6 +168,36 @@ void app_thermal_step(uint32_t vbat_mv)
         dev_heater_off();
         return;
     }
+
+#if ENABLE_HEATER_SCHEDULE
+    /* 低温验证排程闸门：窗口外强制停加热，窗口内继续走下方温度闭环。
+     * 位置说明：放在电压保护之后，保证 s_volt_cut 状态仍被正常维护；
+     *           放在测距避让之前，保证窗口外不会因测距反而点亮加热丝。 */
+    {
+        bool in_window = heat_schedule_window(s_sched_sec);
+
+        if (in_window != s_sched_last_on)
+        {
+            s_sched_last_on = in_window;
+            LOGI("heat schedule: %s at %umin", in_window ? "ON" : "OFF",
+                 (unsigned)(s_sched_sec / 60U));
+        }
+        /* 本函数每 APP_HEATER_CTRL_PERIOD_MS(1000ms) 调用一次。
+         * 超过排程总时长后停止累加，避免无意义的计数增长。 */
+        if (s_sched_sec < (APP_HEAT_SCHED_TOTAL_MIN * 60U))
+        {
+            s_sched_sec++;
+        }
+
+        if (!in_window)
+        {
+            s_cur_duty = 0U;
+            thermal_log_duty(temp_c10, vbat_mv, 0U);
+            dev_heater_off();
+            return;
+        }
+    }
+#endif /* ENABLE_HEATER_SCHEDULE */
 
     /* 测距轮次进行中：激光脉冲电流优先级最高，加热强制降到最低档，
        防止 3.5Ω 加热丝与激光同时拉载导致 -40℃ 电池电压崩塌、整机欠压关机。
