@@ -462,7 +462,7 @@ void app_task_sensor(void* argument)
 void app_task_display(void* argument)
 {
     (void)argument;
-    uint32_t     heater_ms = 0U;
+    //uint32_t     heater_ms = 0U;
     disp_state_t disp;
     measure_result_t display_result;
 
@@ -537,13 +537,13 @@ void app_task_display(void* argument)
 
         display_render(&disp);
 
-        /* 2. 1000ms 极低温热管理自适应闭环温控 */
-        heater_ms += APP_DISP_RENDER_MS;
-        if (heater_ms >= APP_HEATER_CTRL_PERIOD_MS)
-        {
-            heater_ms = 0U;
-            app_thermal_step(app_power_get_batt_mv());
-        }
+        // /* 2. 1000ms 极低温热管理自适应闭环温控 */
+        // heater_ms += APP_DISP_RENDER_MS;
+        // if (heater_ms >= APP_HEATER_CTRL_PERIOD_MS)
+        // {
+        //     heater_ms = 0U;
+        //     app_thermal_step(app_power_get_batt_mv());
+        // }
 
         vTaskDelay(pdMS_TO_TICKS(APP_DISP_RENDER_MS));
     }
