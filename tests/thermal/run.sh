@@ -10,13 +10,19 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 build="$(mktemp -d)"
 trap 'rm -rf -- "$build"' EXIT
 
+# 排程测试只关心窗口闸门，固定开排程；自热测试与排程无关，两种设置都跑一遍，
+# 确认自热状态机在量产配置（排程关）与验证配置（排程开）下行为一致。
 for opt in 0 2; do
-    "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -O"$opt" \
-        -DENABLE_HEATER_SCHEDULE=1 \
-        -I"$root/tests/adc/stubs" -I"$root/inc/app" -I"$root/inc/bsp" \
-        -I"$root/inc/device" -I"$root/tests/app/stubs" \
-        "$root/tests/thermal/test_thermal_schedule.c" \
-        "$root/src/app/app_thermal.c" \
-        -o "$build/thermal$opt.exe"
-    "$build/thermal$opt.exe"
+    for spec in "test_thermal_schedule:1" "test_thermal_prewarm:0" "test_thermal_prewarm:1"; do
+        name="${spec%%:*}"
+        sched="${spec##*:}"
+        "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -O"$opt" \
+            -DENABLE_HEATER_SCHEDULE="$sched" \
+            -I"$root/tests/adc/stubs" -I"$root/inc/app" -I"$root/inc/bsp" \
+            -I"$root/inc/device" -I"$root/tests/app/stubs" \
+            "$root/tests/thermal/$name.c" \
+            "$root/src/app/app_thermal.c" \
+            -o "$build/$name$opt.exe"
+        "$build/$name$opt.exe"
+    done
 done

@@ -23,7 +23,9 @@
 static bool     s_volt_cut;
 /** 冷启动自热剩余秒数 */
 static uint8_t  s_prewarm_left;
-/** 上一次的档位（用于温度滞环） */
+/** 上一拍是否处于"极寒 + 电压偏低 + 未被切断"，用于自热计时的上升沿检测 */
+static bool     s_cold_low;
+/** 上一次的档位（仅用于温度滞环，不再兼作自热边沿判据） */
 static uint16_t s_last_duty;
 /** 当前实际下发的占空比（千分比），供采样暂停/恢复使用 */
 static uint16_t s_cur_duty;
@@ -83,6 +85,7 @@ void app_thermal_init(void)
     dev_heater_init();
     s_volt_cut     = false;
     s_prewarm_left = 0U;
+    s_cold_low     = false;
     s_last_duty    = 0U;
     s_cur_duty     = 0U;
     s_inited       = true;
@@ -102,6 +105,7 @@ void app_thermal_off(void)
     dev_heater_off();
     s_volt_cut     = false;
     s_prewarm_left = 0U;
+    s_cold_low     = false;
     s_last_duty    = 0U;
     s_cur_duty     = 0U;
 }
@@ -136,6 +140,7 @@ void app_thermal_step(uint32_t vbat_mv)
         dev_heater_off();
         s_volt_cut     = false;
         s_prewarm_left = 0U;
+        s_cold_low     = false;
         s_last_duty    = 0U;
         s_cur_duty     = 0U;
         return;
@@ -159,6 +164,30 @@ void app_thermal_step(uint32_t vbat_mv)
                  (unsigned)APP_HEATER_VBAT_RESUME_MV);
         }
         s_volt_cut = false;
+    }
+
+    /* 自热计时重置：进入"极寒 + 电压偏低"时重新计时，由下一拍起走 10% 小电流。
+     *
+     * 判据是该状态的上升沿，而非温度滞环共用的 s_last_duty。极寒区里档位恒非零
+     * （COLD_LOW/COLD_HIGH），s_last_duty 永远不会回到 0；旧实现用
+     * "s_last_duty == 0" 当边沿，实际退化成每次上电只自热一次，电压再次跌落时
+     * 无法重新自热，注释里的"下次掉压时可用"从未成立。
+     *
+     * 被电压保护切断时视为离开该状态，因此"跌到 3150mV 以下 → 回升到 3300mV"
+     * 会重新触发一次自热：滞环负责止住打嗝，自热负责让电池缓过来，两者配套。
+     *
+     * 本块必须位于下方 s_volt_cut 提前 return 之前（否则切断期间状态冻结，恢复时
+     * 构不成上升沿），也必须位于自热分支之前（自热分支提前 return，不更新任何
+     * 档位状态，放其后会让第一秒先按 COLD_LOW 打满 20%）。 */
+    {
+        bool cold_low = !s_volt_cut && (temp_c10 < APP_HEATER_TEMP_COLD_C10) &&
+                        (vbat_mv < APP_HEATER_VBAT_RICH_MV);
+
+        if (cold_low && !s_cold_low)
+        {
+            s_prewarm_left = APP_HEATER_PREWARM_SEC;
+        }
+        s_cold_low = cold_low;
     }
 
     if (s_volt_cut)
@@ -219,7 +248,7 @@ void app_thermal_step(uint32_t vbat_mv)
         return;
     }
 
-    /* 冷启动自热：-15℃ 以下且电压偏低时，先给电池 10% 小电流自热，再升档 */
+    /* 冷启动自热：-5℃ 以下且电压偏低时，先给电池 10% 小电流自热，再升档 */
     if (temp_c10 < APP_HEATER_TEMP_COLD_C10 && vbat_mv < APP_HEATER_VBAT_RICH_MV &&
         s_prewarm_left > 0U)
     {
@@ -288,13 +317,6 @@ void app_thermal_step(uint32_t vbat_mv)
         {
             duty = APP_HEATER_DUTY_COLD_LOW;
         }
-    }
-
-    /* 每次进入极寒区且电压偏低，重置自热计时（下次掉压时可用） */
-    if (temp_c10 < APP_HEATER_TEMP_COLD_C10 && vbat_mv < APP_HEATER_VBAT_RICH_MV &&
-        s_prewarm_left == 0U && s_last_duty == 0U)
-    {
-        s_prewarm_left = APP_HEATER_PREWARM_SEC;
     }
 
     s_last_duty = duty;

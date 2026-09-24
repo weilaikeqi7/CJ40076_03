@@ -128,7 +128,10 @@ Designed for -40°C operation with an ICR18650 cell:
   -5–0°C warm-up 35% / <-5.5°C cold 20–40% (voltage-adaptive)
 - **Voltage hysteresis**: heating is cut when loaded voltage drops below 3150mV
   and resumes only at ≥3300mV, preventing oscillation in the cold
-- **Cold-start preheat**: below -15°C with low voltage, 10% self-heating for 5s
+- **Cold-start preheat**: below -5°C with low voltage (<3500mV), 10% self-heating
+  for 10s before stepping up. The timer re-arms every time this state is re-entered
+  (voltage recovers then sags again, recovery after a voltage cut, or temperature
+  dropping back into the cold zone) — not just once per power-up
   first
 - **Ranging avoidance**: during a measurement round the heater is forced down to
   10% so the laser and heater do not load the cell simultaneously. If the
