@@ -111,7 +111,9 @@ static const expected_t setup[] = {
     {{0xAA, 0x55, 11, 0, 3, 3, 1, 2, 3, 0x2B, 0x1C}, 11, 50},
     {{0xAA, 0x55, 7, 0, 0x0D, 0xF1, 0x89}, 7, 50}
 };
-static const expected_t reset[] = { {{0xAA, 0x55, 7, 0, 0x14, 0x72, 0x91}, 7, 100} };
+/* 恢复出厂命令后停留 5000ms：全屏点亮状态需保持足够久，便于目视检查
+ * 屏幕有无缺画/串画。该值须与 dev_compass.c 中 MCG505 的 s_reset 一致。 */
+static const expected_t reset[] = { {{0xAA, 0x55, 7, 0, 0x14, 0x72, 0x91}, 7, 5000} };
 static const expected_t mag_start[] = { {{0xAA, 0x55, 8, 0, 0x0F, 1, 0xD4, 0x93}, 8, 0} };
 static const expected_t mag_end[] = { {{0xAA, 0x55, 7, 0, 0x10, 0x32, 0x15}, 7, 0} };
 static const expected_t sample[] = { {{0xAA, 0x55, 7, 0, 0x11, 0x22, 0x34}, 7, 0} };
