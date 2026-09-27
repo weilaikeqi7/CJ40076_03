@@ -18,7 +18,7 @@
  *   模块位（模块生命周期与状态日志，按文件归属）
  *     LOG_MOD_APP    启动/任务调度/模式切换/按键分发/看门狗
  *     LOG_MOD_MEAS   测距轮次状态机
- *     LOG_MOD_RANGER 激光测距机驱动（DYC-15A 协议）
+ *     LOG_MOD_RANGER 激光测距机驱动（TFC-03D / DYC-15A 协议 2）
  *     LOG_MOD_ATT    罗盘姿态补偿 + 罗盘驱动
  *     LOG_MOD_GNSS   卫星定位（NMEA 解析）
  *     LOG_MOD_PWR    电池/电源/关机流程
@@ -93,7 +93,7 @@ void rtt_printf(const char* fmt, ...);
  * 且掩码本身是编译期常量，不产生任何代码或数据。 */
 #define LOG_MOD_APP    (1u << 0)  /* 启动/任务调度/模式切换/按键分发/看门狗 */
 #define LOG_MOD_MEAS   (1u << 1)  /* 测距轮次状态机 */
-#define LOG_MOD_RANGER (1u << 2)  /* 激光测距机驱动（DYC-15A 协议） */
+#define LOG_MOD_RANGER (1u << 2)  /* 激光测距机驱动（TFC-03D / DYC-15A 协议 2） */
 #define LOG_MOD_ATT    (1u << 3)  /* 罗盘姿态补偿 + 罗盘驱动 */
 #define LOG_MOD_GNSS   (1u << 4)  /* 卫星定位（NMEA 解析） */
 #define LOG_MOD_PWR    (1u << 5)  /* 电池/电源/关机流程 */

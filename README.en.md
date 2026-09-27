@@ -25,7 +25,7 @@ Laser rangefinder firmware for the Nations **N32G4FRHEQ7** (Cortex-M4F,
 |---|---|
 | MCU | N32G4FRHEQ7 (Cortex-M4F, 512K Flash / 144K RAM) |
 | Display | P1237 segment LCD (4-wire shift + TIM3 FR AC square wave) |
-| Rangefinder | DYC-15A laser module (UART6 remapped PB0/PB1, 115200) |
+| Rangefinder | TFC-03D laser module (UART6 remapped PB0/PB1, 115200, PB3 gated per round) |
 | Compass | JY901B / MCP406 / MCG505, selected at compile time (USART2; JY901B at 9600, others at 115200) |
 | GNSS | BV-220 module (USART1, 115200, GGA only @10Hz) |
 | Heater | 3.5Ω heating wire (TIM4_CH1 PWM, 10kHz) |
@@ -53,7 +53,7 @@ Laser rangefinder firmware for the Nations **N32G4FRHEQ7** (Cortex-M4F,
 
 | File | Responsibility |
 |---|---|
-| `dev_ranger.c` | DYC-15A protocol framing and checksum validation |
+| `dev_ranger.c` | TFC-03D protocol framing and checksum validation (compatible with DYC-15A protocol 2) |
 | `dev_compass.c` | Three-model compass parsing and calibration command sequences |
 | `dev_gnss.c` | NMEA0183 line parsing with XOR checksum |
 | `dev_display.c` | P1237 segment LCD shift driver |

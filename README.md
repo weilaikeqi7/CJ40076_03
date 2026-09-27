@@ -19,7 +19,7 @@
 |---|---|
 | MCU | N32G4FRHEQ7（Cortex-M4F，512K Flash / 144K RAM） |
 | 显示 | P1237 段码屏（四线串行移位 + TIM3 FR 交流方波） |
-| 测距 | DYC-15A 激光测距模块（UART6 重映射 PB0/PB1，115200） |
+| 测距 | TFC-03D 小型激光测距机（UART6 重映射 PB0/PB1，115200，PB3 按需供电） |
 | 罗盘 | JY901B / MCP406 / MCG505 三选一（USART2，编译期选择；JY901B 9600，其余 115200） |
 | GNSS | BV-220 模块（USART1，115200，仅解析 GGA @10Hz） |
 | 加热 | 3.5Ω 加热丝（TIM4_CH1 PWM，10kHz） |
@@ -47,7 +47,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `dev_ranger.c` | DYC-15A 协议帧收发与 CRC 校验 |
+| `dev_ranger.c` | TFC-03D 协议帧收发与校验和（兼容 DYC-15A 协议 2） |
 | `dev_compass.c` | 三型号罗盘协议解析、校准命令序列 |
 | `dev_gnss.c` | NMEA0183 行解析与异或校验 |
 | `dev_display.c` | P1237 段码屏移位驱动 |

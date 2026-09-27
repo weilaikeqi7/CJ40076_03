@@ -1,12 +1,17 @@
 /**
  * @file bsp_pwm.c
  * @brief TIM4_CH1 10kHz 高频 PWM 硬件定时器驱动实现
+ *
+ * PB6 = TIM4_CH1，加热丝专用输出引脚，与其它外设无复用关系。
+ * 当前加热功能已关闭（app_thermal_step() 无调用点，app.c 中对应的 1s 步进
+ * 代码被注释），本模块初始化后占空比恒为 0，PB6 全程输出低电平。
+ * 该引脚目前空闲。
  */
 #include "bsp_pwm.h"
 
 #include "n32g4fr.h"
 
-/** 加热丝 PWM 输出引脚：PB6 = TIM4_CH1 */
+/** 加热丝 PWM 输出引脚：PB6 = TIM4_CH1（加热已关闭，引脚当前空闲） */
 #define BSP_PWM_PORT GPIOB
 #define BSP_PWM_PIN  GPIO_PIN_6
 

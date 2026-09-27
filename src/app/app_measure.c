@@ -18,6 +18,7 @@
 typedef enum
 {
     ST_IDLE = 0,
+    ST_POWER_UP, /* 测距机上电，等待启动完成（非阻塞计时） */
     ST_SETUP,
     ST_COMMAND_WAIT,
     ST_ROUND,
@@ -58,7 +59,10 @@ static void round_begin(void)
     oor_received = false;
     frame_count = 0U;
     max_target_no = 0U;
-    state = ST_SETUP;
+    /* 测距机按轮次上下电：先上电，等启动完成后再发指令。
+     * TFC-03D 上电启动 ≤300ms，期间不接受指令。 */
+    ranger_power_up_start();
+    state = ST_POWER_UP;
     taskENTER_CRITICAL();
     if (generation == request_generation)
     {
@@ -68,9 +72,16 @@ static void round_begin(void)
     taskEXIT_CRITICAL();
 }
 
+/** 轮次收尾统一断电，覆盖正常结束、超时、取消三条路径。 */
+static void round_power_down(void)
+{
+    ranger_power_ctl(false);
+}
+
 static void round_publish(void)
 {
     working.publish_tick = xTaskGetTickCount();
+    round_power_down(); /* 一轮结束即断电，含连续/测试的轮间 */
     state = ST_IDLE;
     if (mode == MEAS_MODE_CONT || mode == MEAS_MODE_TEST)
     {
@@ -232,6 +243,7 @@ void measure_poll(void)
         generation = requested_generation;
         state = ST_IDLE;
         ranger_discard_ranges();
+        round_power_down(); /* 取消/切模式/停止都要断电，避免测距机悬空常开 */
         if (run)
         {
             round_begin();
@@ -260,6 +272,16 @@ void measure_poll(void)
     if (state == ST_SESSION_WAIT && (int32_t)(now - next_round_tick) >= 0)
     {
         round_begin();
+    }
+    if (state == ST_POWER_UP)
+    {
+        /* 非阻塞等待测距机启动完成。此处绝不可用 vTaskDelay：
+         * 本函数由传感器任务调用，阻塞会同时冻住姿态与 GNSS 的更新。 */
+        if (!ranger_power_up_ready())
+        {
+            return;
+        }
+        state = ST_SETUP;
     }
     if (state == ST_SETUP)
     {

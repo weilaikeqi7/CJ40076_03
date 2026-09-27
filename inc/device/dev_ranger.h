@@ -1,18 +1,28 @@
 /**
  * @file ranger.h
- * @brief DYC-15A 激光测距机驱动（UART6 PB0/PB1 重映射，115200 8N1）
+ * @brief TFC-03D 小型激光测距机驱动（UART6 PB0/PB1 重映射，115200 8N1）
  *
  * 协议帧：0xEE 0x16 | 数据长度(1) | 设备码 0x03 | 命令码 | 参数 0~4 | 校验和
  *   数据长度 = 设备码+命令码+参数 的总字节数（2~9）
  *   校验和   = (设备码+命令码+参数) 求和低 8 位
+ *   （TFC-03D 与 DYC-15A 的协议 2 完全一致，命令码与距离算法均未变。）
  *
- * 上电时序：PB3 同时控制测距机 VCC 与 POWER_ON 引脚，拉高后需等待约 1.5s
- *           （驱动电容充电）才能下发指令——ranger_init() 已完成等待。
+ * 供电策略：PB3 一根线同时控制测距机 VCC 与 POWER_ON（高有效）。
+ *   模块 VCC 断开时功耗为 0，故改为**按测距轮次上下电**，不再常供电：
+ *     - 一轮开始：ranger_power_up_start() 上电并开始计时；
+ *     - 等待 ranger_power_up_ready() 变 true（RANGER_POWER_UP_MS）后才可下发指令；
+ *     - 一轮结束：ranger_power_ctl(false) 断电。
+ *   连续/测试模式的轮间同样断电，每轮重新上电。
+ *
+ *   上电等待按 TFC-03D 规格书取值：启动峰值电流持续 ≤300ms，之后响应时间
+ *   ≤20ms。旧机型 DYC-15A 需约 1.5s 驱动电容充电，两者不同，不可混用参数。
  *
  * 使用：ranger_init()（任务上下文）-> 主循环调 ranger_poll() ->
- *       经 ranger_try_range_single() 等非阻塞接口下发命令，
- *       从 ranger_get_range() 取回结果。
+ *       轮次状态机按上述时序上下电，经 ranger_try_range_single() 等
+ *       非阻塞接口下发命令，从 ranger_get_range() 取回结果。
  * 所有发送接口均为非阻塞 try 语义，由传感器任务独占调用。
+ * 上电等待绝不可用 vTaskDelay 实现——轮次状态机在传感器任务内以计时方式
+ * 推进，阻塞会同时冻住姿态与 GNSS 的更新。
  */
 #ifndef RANGER_H
 #define RANGER_H
@@ -52,11 +62,21 @@ typedef struct
     bool     continuous;  /* 来自连续测距(0x04) 还是单次测距(0x02) */
 } ranger_range_t;
 
-/** 上电（PB3 拉高）+ 串口初始化 + 等待 1.6s 电容充电。任务上下文调用 */
+/** 串口初始化 + 解析状态复位。不再操作电源、不再阻塞等待。
+ * 任务上下文调用，启动流程中一次即可。 */
 void ranger_init(void);
 
-/** 控制测距机硬件供电 */
+/** 控制测距机硬件供电（PB3）。on=false 立即断电，不等待。 */
 void ranger_power_ctl(bool on);
+
+/** TFC-03D 上电到可接收指令所需时间（ms），由轮次状态机非阻塞计时。 */
+#define RANGER_POWER_UP_MS 400U
+
+/** 上电并开始启动计时。重复调用不重置已在进行的计时。 */
+void ranger_power_up_start(void);
+
+/** 上电计时是否已满、可以下发指令。断电状态下恒为 false。 */
+bool ranger_power_up_ready(void);
 
 /** 喂串口数据解析响应帧，主循环周期调用 */
 void ranger_poll(void);

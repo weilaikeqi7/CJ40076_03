@@ -1,6 +1,6 @@
 /**
  * @file dev_ranger.c
- * @brief DYC-15A 激光测距机设备驱动实现
+ * @brief TFC-03D 小型激光测距机设备驱动实现
  */
 #include "dev_ranger.h"
 
@@ -23,7 +23,7 @@
 
 #define RANGER_FRAME_MAX 16U /* EE 16 + LEN + 最多 9 数据 + SUM */
 
-#define RANGER_CMD_GAP_MS 20U /* DYC-15A 逐条处理指令：两条命令间必须留间隔 */
+#define RANGER_CMD_GAP_MS 20U /* 测距机逐条处理指令：两条命令间必须留间隔 */
 
 /* 命令码 */
 #define RANGER_CMD_SELF_CHECK 0x01U
@@ -46,6 +46,11 @@ static uint32_t       last_tx_tick;
 static bool           tx_started;
 static uint8_t        rx_frame[RANGER_FRAME_MAX];
 static uint8_t        rx_index;
+/** 上电启动计时：power_up_timing 为 true 时 power_up_tick 有效。
+ * 不用 tick==0 当哨兵——tick 0 是合法时刻，会在启动初期误判。 */
+static uint32_t       power_up_tick;
+static bool           power_up_timing;
+static bool           s_power_on;
 
 /* ------------------------------ 命令发送 ------------------------------ */
 
@@ -187,6 +192,14 @@ void ranger_poll(void)
     uint8_t index = rx_index;
     uint8_t byte;
 
+    /* 断电期间测距机 TX 呈高阻，MCU 的 RX 悬空会拾取噪声。此时既不解析
+     * 也不读串口，避免噪声字节混入解析器产生假帧。断电时已清空缓存，
+     * 轮次结束前到达的回包也都已在判定静默/超时前解析完毕。 */
+    if (!s_power_on)
+    {
+        return;
+    }
+
     while (bsp_uart_read(RANGER_UART, &byte, 1U) == 1U)
     {
         /* 帧头同步 */
@@ -283,14 +296,10 @@ bool ranger_try_range_single(void)
 
 void ranger_init(void)
 {
-    bsp_pwr_ranger(true);
+    /* 只做串口与解析状态初始化。电源由测距轮次按需开关，
+     * 启动流程不再上电、不再阻塞等待（旧实现在此 vTaskDelay 1.6s）。 */
     bsp_uart_init(RANGER_UART, RANGER_BAUD);
-
-    /* POWER_ON 拉高后约 1.5s 驱动电容充电完成 */
-    vTaskDelay(pdMS_TO_TICKS(1600U));
     bsp_uart_flush_rx(RANGER_UART);
-    LOGI("ranger up: uart=%u baud=%u, 1.6s warmup done", (unsigned)RANGER_UART,
-         (unsigned)RANGER_BAUD);
 
     range_q_head    = 0U;
     range_q_tail    = 0U;
@@ -298,11 +307,61 @@ void ranger_init(void)
     tx_started      = false;
     last_tx_tick    = 0U;
     rx_index        = 0U;
+    power_up_tick   = 0U;
+    power_up_timing = false;
+    s_power_on      = false;
+
+    LOGI("ranger init: uart=%u baud=%u, power gated per round", (unsigned)RANGER_UART,
+         (unsigned)RANGER_BAUD);
 }
 
 void ranger_power_ctl(bool on)
 {
     bsp_pwr_ranger(on);
+    s_power_on = on;
+
+    if (on)
+    {
+        /* 上电瞬间清掉断电期间串口线上的残留/噪声字节与半帧，
+         * 否则会与上电后的第一帧拼成假帧。 */
+        bsp_uart_flush_rx(RANGER_UART);
+        rx_index = 0U;
+    }
+    else
+    {
+        power_up_timing = false;
+        /* 断电同时丢弃缓存与半帧：既清掉断电瞬间的残留字节，
+         * 也避免下次上电时旧数据与新帧拼成假帧。 */
+        bsp_uart_flush_rx(RANGER_UART);
+        rx_index = 0U;
+    }
+}
+
+void ranger_power_up_start(void)
+{
+    if (s_power_on && power_up_timing)
+    {
+        return; /* 计时进行中，重复调用不重置 */
+    }
+
+    if (!s_power_on)
+    {
+        ranger_power_ctl(true);
+    }
+
+    power_up_tick   = xTaskGetTickCount();
+    power_up_timing = true;
+    LOGD("power up, boot wait %ums", (unsigned)RANGER_POWER_UP_MS);
+}
+
+bool ranger_power_up_ready(void)
+{
+    if (!s_power_on || !power_up_timing)
+    {
+        return false;
+    }
+    return (uint32_t)(xTaskGetTickCount() - power_up_tick) >=
+           pdMS_TO_TICKS(RANGER_POWER_UP_MS);
 }
 
 bool ranger_get_range(ranger_range_t* out)

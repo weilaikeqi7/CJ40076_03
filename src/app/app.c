@@ -134,7 +134,8 @@ static void power_apply(void)
     }
     else
     {
-        /* 单次/连续：仅基础测距，罗盘/GNSS 关闭（测距机常开） */
+        /* 单次/连续：仅基础测距，罗盘/GNSS 关闭。
+         * 测距机不在此处控制——它由测距轮次自行上下电（见 app_measure.c）。 */
         need_compass = false;
         need_gnss    = false;
     }
@@ -354,7 +355,7 @@ void app_system_init(void)
     attitude_load_offsets();
 
     display_init();     /* 屏幕设备上电初始化 */
-    ranger_init();      /* 测距机常开供电（含 1.6s 预热启动） */
+    ranger_init();      /* 测距机串口初始化（电源由测距轮次按需开关） */
     gnss_init();        /* GNSS 初始化后按策略待机 */
     gnss_power_ctl(false);
 
@@ -423,7 +424,7 @@ void app_task_sensor(void* argument)
             continue;
         }
 
-        /* 1. 激光测距机：常开供电，始终轮询命令与回包状态机 */
+        /* 1. 激光测距机：电源随轮次开关，始终轮询回包状态机 */
         measure_poll();
 
         /* 2. 电子罗盘：仅在开启供电（多功能/测试/校准）时轮询更新 */
@@ -537,6 +538,8 @@ void app_task_display(void* argument)
 
         display_render(&disp);
 
+        /* 以下温控步进当前处于关闭状态。恢复加热只需取消注释；
+         * 加热输出引脚 PB6 为加热丝专用，未与其它外设复用。 */
         // /* 2. 1000ms 极低温热管理自适应闭环温控 */
         // heater_ms += APP_DISP_RENDER_MS;
         // if (heater_ms >= APP_HEATER_CTRL_PERIOD_MS)
