@@ -22,7 +22,7 @@ for opt in 0 2; do
             -I"$root/inc/device" -I"$root/tests/app/stubs" \
             "$root/tests/thermal/$name.c" \
             "$root/src/app/app_thermal.c" \
-            -o "$build/$name$opt.exe"
-        "$build/$name$opt.exe"
+            -o "$build/${name}_sched${sched}_O${opt}.exe"
+        "$build/${name}_sched${sched}_O${opt}.exe"
     done
 done
