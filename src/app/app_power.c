@@ -7,6 +7,7 @@
 #include "app.h"
 #include "app_calib.h"
 #include "app_config.h"
+#include "app_measure.h"
 #include "app_store.h"
 #include "app_thermal.h"
 #include "bsp_adc.h"
@@ -37,14 +38,42 @@ void app_power_init(void)
 
 void app_power_check(void)
 {
-    /* 滞环回差（mV）：防止电池开路电压在分档临界点抖动跳格 */
-    const uint32_t HYST_MV = 30U;
     uint32_t mv;
     uint8_t  lvl;
 
+    /* 测距轮次进行中直接跳过本次判定，保留上一拍状态。
+     *
+     * 本分支按需供电后一轮包含三段负载，全部落在 measure_round_active()
+     * 窗口内（round_begin() 置位、round_publish() 清除）：
+     *   1) ST_POWER_UP 约 400ms：测距机启动冲击 ≤600mA@5V（持续 ≤300ms）
+     *   2) ST_SETUP / ST_COMMAND_WAIT 约 40ms：通信
+     *   3) ST_ROUND 约 230ms：激光出光
+     * 折算到电池侧峰值约 0.8~1.0A，实测把电池瞬时拉低 210~330mV，
+     * 而档位回差远小于此、欠压门限仅 3000mV，后果有两个：
+     *   - 边界附近格数随负载来回跳（1 格 1Hz 闪烁尤其扰人）；
+     *   - 电池放到约 3300mV 时叠上凹陷会跌破 3000mV，被误判欠压直接关机。
+     * 6 点去极值滤波在此无效：6 次采样只跨约 100μs，远短于上述负载，
+     * 要么全落在凹陷内、要么全在外。
+     *
+     * 关于「欠压是否也该跳过」：跳过是整个判定（含关机判据），这是物理上
+     * 正确的做法而非妥协——欠压与档位用的是同一个读数，无法分开。更重要的
+     * 是：用凹陷中的读数判过放本身就是错的。3300mV 的电池并未过放，它只是
+     * 在承受瞬态负载；此时关机属于误判。判断过放应使用静置/轻载电压，
+     * 那才反映真实剩余容量。
+     *
+     * 延迟量：轮次约 650ms，加上 T_PWR 的 500ms 周期，最坏约 1.15s 才补检
+     * 一次。设备电流约 250mA，从 3000mV 掉到危险区需数十秒，该延迟对防止
+     * 过放没有实际影响。
+     *
+     * 用 measure_round_active()（仅轮次内为真）而非 measure_is_running()
+     * （连续/测试模式会话期恒为真，会导致长期不检测）。 */
+    if (measure_round_active())
+    {
+        return;
+    }
+
     /* 采样前暂停加热 PWM：3.5Ω 加热丝导通电流会显著拉低电池电压，
-       暂停约 6 点滤波采样的几毫秒对屏幕温度无影响（热惯性以分钟计）。
-       注意：测距激光脉冲期间不做避让，带载读数本就是欠压判据所需的应力值。 */
+       暂停约 6 点滤波采样的几毫秒对屏幕温度无影响（热惯性以分钟计）。 */
     app_thermal_pause();
     mv = bsp_battery_mv();
     app_thermal_resume();
@@ -80,16 +109,19 @@ void app_power_check(void)
     }
     else
     {
-        /* 带回差的分档判定：升级需额外超出回差门限，降级保持原门限 */
-        if (mv >= (APP_BATT_LVL4_MV + (lvl < 4U ? HYST_MV : 0U)))
+        /* 带回差的分档判定：升级需额外超出回差门限，降级保持原门限。
+         * 回差按档位区分：升至 4 格用小回差（大回差会因满电电压不足而
+         * 升不上去），升至 2/3 格用大回差挡住测距造成的负载假降级。
+         * 详见 app_config.h 中 APP_BATT_HYST_*_MV 的说明。 */
+        if (mv >= (APP_BATT_LVL4_MV + (lvl < 4U ? APP_BATT_HYST_HIGH_MV : 0U)))
         {
             s_batt_lvl = 4U;
         }
-        else if (mv >= (APP_BATT_LVL3_MV + (lvl < 3U ? HYST_MV : 0U)))
+        else if (mv >= (APP_BATT_LVL3_MV + (lvl < 3U ? APP_BATT_HYST_LOW_MV : 0U)))
         {
             s_batt_lvl = 3U;
         }
-        else if (mv >= (APP_BATT_LVL2_MV + (lvl < 2U ? HYST_MV : 0U)))
+        else if (mv >= (APP_BATT_LVL2_MV + (lvl < 2U ? APP_BATT_HYST_LOW_MV : 0U)))
         {
             s_batt_lvl = 2U;
         }

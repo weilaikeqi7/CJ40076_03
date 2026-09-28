@@ -3,7 +3,7 @@
 set -uo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 status=0
-for suite in adc app compass coord display gnss key measurement runtime thermal; do
+for suite in adc app battery compass coord display gnss key measurement runtime thermal; do
     printf '\n=== %s ===\n' "$suite"
     if ! bash "$here/$suite/run.sh"; then
         status=1
