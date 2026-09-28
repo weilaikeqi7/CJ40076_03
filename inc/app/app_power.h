@@ -48,6 +48,32 @@ bool app_power_is_shutting_down(void);
  */
 void app_power_shutdown(void);
 
+/* --------------------- 带载跌落保护（测距期间） ---------------------
+ * 由测距轮次状态机驱动，用于判断「电池还能否带动测距负载」：
+ *
+ *   round_begin()    -> app_power_sag_begin()   开始本轮采样
+ *   轮次内每 10ms     -> app_power_sag_sample()  累加最低电压
+ *   round_publish()  -> app_power_sag_end()     结算本轮并判断是否关机
+ *
+ * 为什么不能放在 app_power_check()：它以 500ms 周期运行，可能整轮都错过
+ * 测距出光窗口；且该函数在轮次内已提前 return（避免凹陷污染档位判定）。
+ *
+ * 采样必须使用不滤波的单次转换（bsp_adc_read_raw）。6 点去极值平均滤波会
+ * 剔除最大值与最小值，恰好把出光造成的瞬态凹陷滤掉，无法用于本判据。 */
+
+/** 开始本轮带载采样（round_begin 时调用，此时测距机尚未上电出光） */
+void app_power_sag_begin(void);
+
+/** 轮次内周期采样并记录最低电压（10ms 周期，与 measure_poll 同步） */
+void app_power_sag_sample(void);
+
+/** 结算本轮：判断是否连续多轮触底，必要时关机（round_publish 时调用） */
+void app_power_sag_end(void);
+
+/** 放弃本轮采样（轮次被取消/切模式时调用）。
+ *  被截断的轮次数据不完整，不计入连续轮数，也不改变已有计数。 */
+void app_power_sag_abort(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -52,6 +52,14 @@ bool attitude_valid(void) { return att_valid; }
 int32_t attitude_heading_c01(void) { return heading; }
 int32_t attitude_pitch_c01(void) { return pitch; }
 void bsp_pwr_ranger(bool on) { ranger_pwr = on; }
+
+/* 带载跌落保护的桩：本套件只验证测距状态机，不涉及电池判定。
+ * 计数调用次数以便断言「轮次开始/结束/取消都正确通知了电源模块」。 */
+static unsigned sag_begin_calls, sag_sample_calls, sag_end_calls, sag_abort_calls;
+void app_power_sag_begin(void) { ++sag_begin_calls; }
+void app_power_sag_sample(void) { ++sag_sample_calls; }
+void app_power_sag_end(void) { ++sag_end_calls; }
+void app_power_sag_abort(void) { ++sag_abort_calls; }
 void bsp_uart_init(bsp_uart_t port, uint32_t baud)
 {
     assert(port == BSP_UART_RANGER && baud == 115200U);
@@ -122,6 +130,7 @@ static void reset(meas_mode_t mode, uint32_t when)
     att_valid = true;
     heading = 1234;
     pitch = -456;
+    sag_begin_calls = sag_sample_calls = sag_end_calls = sag_abort_calls = 0U;
     assert(!ranger_pwr && !measure_is_running() && !measure_round_active());
 }
 
@@ -371,6 +380,47 @@ static void test_tick_wrap(void)
     assert(result.near_mm == 33000U && result.start_tick == cmd2_at);
 }
 
+/* 带载跌落保护的生命周期挂钩：轮次开始/结束/取消必须正确通知电源模块。
+ * 若挂钩漏接，凹陷数据会跨轮残留或整轮漏采，导致该保护失效或误关机。 */
+static void test_sag_hooks(void)
+{
+    /* --- 正常一轮：begin 一次、end 一次、abort 不出现 --- */
+    reset(MEAS_MODE_SINGLE, 100U);
+    assert(sag_begin_calls == 0U);
+    uint32_t id = start(100U);
+    assert(id != 0U && sag_begin_calls == 1U);
+    /* 采样必须从 ST_POWER_UP 就开始，覆盖 400ms 启动冲击；
+     * start() 已推进到 cmd2，跨越了 POWER_UP/SETUP/COMMAND_WAIT 三个状态，
+     * 因此采样次数应显著大于 1。 */
+    assert(sag_sample_calls > 1U);
+
+    measure_result_t r = finish(130U + BOOT_MS, 50U);
+    assert(r.near_mm == 50000U);
+    assert(sag_end_calls == 1U && sag_abort_calls == 0U);
+
+    /* --- 轮次被取消：必须 abort，且不得 end（数据不完整不参与连续计数）--- */
+    reset(MEAS_MODE_SINGLE, 10000U);
+    measure_trigger();
+    poll_at(10000U);
+    assert(sag_begin_calls == 1U);
+    measure_stop();               /* 请求取消 */
+    poll_at(10000U + BOOT_MS + 20U); /* 传感器任务确认取消 */
+    assert(!measure_round_active());
+    assert(sag_abort_calls == 1U && sag_end_calls == 0U);
+
+    printf("  PASS  sag hooks: begin/end/abort 挂接正确，采样覆盖上电阶段\n");
+
+    /* --- 超时收尾也必须 end（走 round_publish 路径）--- */
+    reset(MEAS_MODE_SINGLE, 20000U);
+    start(20000U);
+    uint32_t t0 = 20000U + BOOT_MS + 20U;
+    poll_at(t0 + APP_MEASURE_TIMEOUT_MS - 1U);
+    assert(sag_end_calls == 0U);
+    poll_at(t0 + APP_MEASURE_TIMEOUT_MS);
+    assert(sag_end_calls == 1U);
+    printf("  PASS  超时轮同样结算（end 调用 1 次）\n");
+}
+
 int main(void)
 {
     test_gap_stop_and_mode();
@@ -379,6 +429,7 @@ int main(void)
     test_aggregation_and_timeout();
     test_periods_and_stop_retains_result();
     test_tick_wrap();
+    test_sag_hooks();
     puts("measurement tests passed");
     return 0;
 }

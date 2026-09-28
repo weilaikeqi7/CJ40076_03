@@ -5,6 +5,7 @@
 #include "app_measure.h"
 #include "app_attitude.h"
 #include "app_config.h"
+#include "app_power.h"
 #include "dev_ranger.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -59,6 +60,8 @@ static void round_begin(void)
     oor_received = false;
     frame_count = 0U;
     max_target_no = 0U;
+    /* 带载跌落保护：此刻测距机尚未上电，本次采样即本轮空闲基准 */
+    app_power_sag_begin();
     /* 测距机按轮次上下电：先上电，等启动完成后再发指令。
      * TFC-03D 上电启动 ≤300ms，期间不接受指令。 */
     ranger_power_up_start();
@@ -82,6 +85,9 @@ static void round_publish(void)
 {
     working.publish_tick = xTaskGetTickCount();
     round_power_down(); /* 一轮结束即断电，含连续/测试的轮间 */
+    /* 结算本轮带载跌落：连续多轮触底则关机保护电池与测距机。
+     * 放在断电之后：此时负载已撤销，不影响已累计的最低值。 */
+    app_power_sag_end();
     state = ST_IDLE;
     if (mode == MEAS_MODE_CONT || mode == MEAS_MODE_TEST)
     {
@@ -240,10 +246,25 @@ void measure_poll(void)
     taskEXIT_CRITICAL();
     if (generation != requested_generation)
     {
+        /* 进入本分支有两种情形，必须区分，否则会把「新轮次启动」误判成
+         * 「轮次被取消」：
+         *   a) 确有一轮在进行中被丢弃（停止/切模式/重触发）→ 该轮数据
+         *      不完整，必须 abort，不计入带载跌落的连续轮数；
+         *   b) 本来就没有活动轮次，只是请求代号变了（例如 reset 后首次
+         *      触发）→ 无需 abort，否则会平白重置本轮累计。
+         * 判据是进入前的 state：只有非 ST_IDLE 才说明真有轮次被丢弃。
+         * 注意 run 为真时下面会重新 round_begin()，此时 abort 正好把
+         * 旧轮次的残留累计清掉，两件事不冲突。 */
+        bool had_active_round = (state != ST_IDLE);
+
         generation = requested_generation;
         state = ST_IDLE;
         ranger_discard_ranges();
         round_power_down(); /* 取消/切模式/停止都要断电，避免测距机悬空常开 */
+        if (had_active_round)
+        {
+            app_power_sag_abort();
+        }
         if (run)
         {
             round_begin();
@@ -266,6 +287,16 @@ void measure_poll(void)
     if (!run)
     {
         return;
+    }
+
+    /* 带载跌落采样：覆盖轮次全程的三段负载（上电冲击/通信/出光）。
+     * 必须位于各状态分支的 return 之前，否则会漏掉 ST_POWER_UP 的
+     * 400ms 启动冲击——本分支最大的负载，也是常供电版本没有的。
+     * 取消路径不结算（见下方），因为被截断的轮次数据不完整。 */
+    if (state == ST_POWER_UP || state == ST_SETUP ||
+        state == ST_COMMAND_WAIT || state == ST_ROUND)
+    {
+        app_power_sag_sample();
     }
 
     now = xTaskGetTickCount();

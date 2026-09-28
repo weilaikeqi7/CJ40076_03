@@ -81,6 +81,14 @@ void bsp_power_hold_ctrl(bool on)
 void rtt_log_init(void) {}
 void bsp_adc_init(void) {}
 uint32_t bsp_battery_mv(void) { return 4200; }
+/* 带载跌落保护用的单次转换：本套件不验证该逻辑，返回一个正常值即可。
+ * 换算后约 4200mV，不会触发任何跌落判定。 */
+uint16_t bsp_adc_read_raw(uint8_t channel)
+{
+    (void)channel;
+    return (uint16_t)(4200U * BSP_ADC_FULL * BSP_VBAT_DIVIDER_DEN /
+                      (BSP_ADC_VREF_MV * BSP_VBAT_DIVIDER_NUM));
+}
 void store_init(void) {}
 void app_thermal_init(void) {}
 void attitude_load_offsets(void) {}

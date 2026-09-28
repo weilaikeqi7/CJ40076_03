@@ -152,6 +152,95 @@ uint32_t app_power_get_batt_mv(void)
     return s_batt_mv;
 }
 
+/* ===================== 带载跌落保护（测距期间） =====================
+ * 采样用不滤波的单次转换：bsp_battery_mv() 内部是 6 点去极值平均，会剔除
+ * 一个最大值与一个最小值，恰好把出光造成的瞬态凹陷滤掉，无法用于本判据。
+ * 单次转换约 20us（239.5 周期采样），10ms 周期调用对时序无影响。 */
+
+static uint32_t s_sag_min_mv;      /* 本轮最低电压；0 表示本轮无有效采样 */
+static uint32_t s_sag_rounds;      /* 连续触底轮数 */
+
+static uint32_t sag_raw_to_mv(uint16_t raw)
+{
+    /* 与 bsp_battery_mv 同一换算式，只是不经过滤波 */
+    return (uint32_t)raw * BSP_ADC_VREF_MV * BSP_VBAT_DIVIDER_NUM /
+           (BSP_ADC_FULL * BSP_VBAT_DIVIDER_DEN);
+}
+
+void app_power_sag_begin(void)
+{
+    uint16_t raw = bsp_adc_read_raw(BSP_VBAT_ADC_CH);
+
+    /* 上电前测距机尚未出光，此刻是空闲基准，作为初始最低值 */
+    s_sag_min_mv = (raw >= BSP_ADC_INVALID) ? 0U : sag_raw_to_mv(raw);
+}
+
+void app_power_sag_sample(void)
+{
+    uint16_t raw = bsp_adc_read_raw(BSP_VBAT_ADC_CH);
+    uint32_t mv;
+
+    if (raw >= BSP_ADC_INVALID)
+    {
+        return; /* 单次读失败不影响判定，下一拍再采 */
+    }
+    mv = sag_raw_to_mv(raw);
+
+    if (s_sag_min_mv == 0U || mv < s_sag_min_mv)
+    {
+        s_sag_min_mv = mv;
+    }
+}
+
+void app_power_sag_abort(void)
+{
+    /* 只清本轮累计，不动连续轮数：被取消的轮次既不算触底也不算正常，
+     * 不能让它把已有计数清零（否则连续触底永远攒不够）。 */
+    s_sag_min_mv = 0U;
+}
+
+void app_power_sag_end(void)
+{
+    uint32_t mv = s_sag_min_mv;
+
+    s_sag_min_mv = 0U;
+
+    /* 本轮无任何有效采样（ADC 异常）：不计数也不清零，避免误判 */
+    if (mv == 0U)
+    {
+        return;
+    }
+
+    if (mv < APP_BATT_SAG_OFF_MV)
+    {
+        if (s_sag_rounds < UINT32_MAX)
+        {
+            s_sag_rounds++;
+        }
+        LOGW("sag %umV < %umV (%lu/%lu rounds)", (unsigned)mv,
+             (unsigned)APP_BATT_SAG_OFF_MV, (unsigned long)s_sag_rounds,
+             (unsigned long)APP_BATT_SAG_SHUTDOWN_ROUNDS);
+
+        if (s_sag_rounds >= APP_BATT_SAG_SHUTDOWN_ROUNDS)
+        {
+            /* 连续多轮都带不动：电池已无法支撑测距，关机保护电池与测距机 */
+            LOGW("sag off confirmed: %lu consecutive rounds below %umV, shutdown",
+                 (unsigned long)s_sag_rounds, (unsigned)APP_BATT_SAG_OFF_MV);
+            app_power_shutdown();
+        }
+    }
+    else
+    {
+        /* 本轮带得动：清零连续计数（中间只要有一轮正常即视为恢复） */
+        if (s_sag_rounds != 0U)
+        {
+            LOGI("sag recovered: %umV >= %umV, counter reset", (unsigned)mv,
+                 (unsigned)APP_BATT_SAG_OFF_MV);
+            s_sag_rounds = 0U;
+        }
+    }
+}
+
 uint8_t app_power_get_batt_lvl(void)
 {
     return s_batt_lvl;
