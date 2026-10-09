@@ -513,7 +513,9 @@ void display_render(const disp_state_t* s)
         uint32_t    dist_x1m  = dist_mm / 100U; /* 0.1m */
 
         draw_x4_1(LCD_HISEG_DIST, 4, LCD_SYM_DOT_ROW2, dist_x1m, dist_ok);
-        /* 第二行右侧 M 为玻璃固定图案（常显），无需驱动 */
+        /* 第二行右侧的 M 是受控段（真值表 S13，Y 引脚 99），不是玻璃丝印，
+         * 必须固件驱动，否则恒灭。作为距离单位标记，随距离有效性亮灭。 */
+        lcd_symbol(LCD_SYM_AFTER_M2, dist_ok);
         lcd_symbol(LCD_ICON_F, dist_ok && !show_far);
         lcd_symbol(LCD_ICON_E, dist_ok && show_far && s->result->far_valid);
     }

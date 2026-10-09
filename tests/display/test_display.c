@@ -40,7 +40,14 @@ int main(void)
     assert(highest[LCD_HISEG_DIST] == 3 && digits[4] == 9 && digits[5] == 9 && digits[6] == 9);
     assert(digits[7] == 9 && symbols[LCD_SYM_DOT_ROW2]);
     assert(highest[LCD_HISEG_ELEV] == 3 && digits[17] == 9);
-    /* 超过特殊千位的表示范围后，距离和高程均显示横杠。 */
+    /* 距离行右侧的 M 是受控段 S13，不是玻璃丝印——必须随距离有效性亮灭。
+     * 该段曾在代码中被注释误判为「玻璃固定图案，无需驱动」而从未点亮，
+     * 此处断言用于防止回归。 */
+    assert(symbols[LCD_SYM_AFTER_M2]);
+    /* 数值超出特殊千位表示范围时显示横杠，但此时距离本身仍是「有效」的
+     * （near_valid 为真，仅数值无法表示），因此 dist_ok 仍为真、
+     * 单位标记保持点亮。横杠由 draw_x4_1 内部的数值判据产生，
+     * 与 dist_ok（是否测到有效距离）是两件独立的事。 */
     const uint32_t overflow[] = {4000U, 4500U, 12000U};
     for (unsigned i = 0; i < sizeof(overflow) / sizeof(overflow[0]); ++i)
     {
@@ -49,6 +56,7 @@ int main(void)
         display_render(&state);
         expect_dashes(4, LCD_HISEG_DIST, LCD_SYM_DOT_ROW2);
         expect_dashes(17, LCD_HISEG_ELEV, LCD_SYM_DOT_BOT);
+        assert(symbols[LCD_SYM_AFTER_M2]); /* 数值溢出但距离有效 → 单位仍亮 */
     }
     result.near_valid = false;
     result.near_mm = 100000U;
@@ -57,6 +65,8 @@ int main(void)
     display_render(&state);
     expect_dashes(4, LCD_HISEG_DIST, LCD_SYM_DOT_ROW2);
     expect_dashes(17, LCD_HISEG_ELEV, LCD_SYM_DOT_BOT);
+    /* 无有效距离（near_valid=false）时单位标记才熄灭 */
+    assert(!symbols[LCD_SYM_AFTER_M2]);
     puts("display range regressions passed");
     return 0;
 }
