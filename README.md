@@ -249,7 +249,7 @@ JLink.exe -NoGui 1 -CommandFile .vscode/jlink_flash_debug.jlink
 
 ## 测试
 
-主机端单元测试，无需硬件，覆盖三个罗盘型号与多个 tick 频率。
+主机端单元测试，共 11 个套件，无需硬件，覆盖三个罗盘型号与多个 tick 频率。
 
 ```bash
 # 全部套件
@@ -258,12 +258,15 @@ tests/run_all.sh
 # 单个套件
 tests/adc/run.sh          # ADC 滤波/换算/温控
 tests/app/run.sh          # 校准状态机、存储、关机
+tests/battery/run.sh      # 电池分档、回差、欠压关机
 tests/compass/run.sh      # 罗盘协议（3 型号 × 2 tick 频率）
+tests/coord/run.sh        # 目标坐标/高程解算（WGS84）
 tests/display/run.sh      # 显示范围回归
 tests/gnss/run.sh         # NMEA 解析与定位快照
 tests/key/run.sh          # 按键事件状态机
 tests/measurement/run.sh  # 测距轮次状态机
 tests/runtime/run.sh      # 启动顺序与任务心跳
+tests/thermal/run.sh      # 加热分档、预热、排程
 ```
 
 需要指定编译器时：`CC=/path/to/gcc tests/run_all.sh`
@@ -291,7 +294,9 @@ tests/runtime/run.sh      # 启动顺序与任务心跳
 │   ├── device/
 │   ├── system/                     # 中断向量、syscalls
 │   └── main.c
-├── tests/                          # 主机端测试（8 套件）
+├── tests/                          # 主机端测试（11 套件）
+├── docs/                           # 软件工程文档（V1.0.0 文档集）
+├── hardware/                       # 硬件原理图、引脚与外设手册
 ├── .vscode/                        # 构建/烧录/RTT 任务
 └── vendor/
     ├── FreeRTOS-Kernel/            # V11.3.0
