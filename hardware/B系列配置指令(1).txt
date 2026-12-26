@@ -1,0 +1,54 @@
+1、配置 NMEA 消息
+命令示例：
+$POLCFGMSG,0,5,1   //开启RMC输出
+$POLCFGMSG,0,5,0  //关闭RMC输出
+配置 NMEA 消息开关，第一个参数固定为 0，第二个参
+数为 0~13，表示 NMEA 消息类型，第三个参数为 1 或
+0，表示消息打开或关闭（第一个参数默认不变）
+第二个参数与 NMEA 消息类型对应
+0：GGA
+1：GSA
+2:  GSV
+3:  VTG
+4:  CNR
+5:  RMC
+6:  CLK
+7:  POL
+8:  THS
+9:  ANT
+10: JAM
+11: INS
+12: GST
+13: GLL
+14: AID
+15: MSM
+16: GMP
+17: ODO
+18: GPA
+19: GFA
+20: ZDA
+21: RSF
+（以上为全语句设置，部分模块不支持全语句输出）
+
+2、保存配置
+$POLCFGSAVE
+
+3、重启动
+$POLCFGRESET,0   //热启动
+$POLCFGRESET,1   //冷启动
+
+
+
+4、输出频率设置
+$POLCFGNAV,10   //10HZ输出
+定位频率，可选范围 1、2、5、10、20（单位：Hz）
+
+5、
+单北斗切换
+$POLCFGSYS,0000403CH
+单GPS切换
+$POLCFGSYS,00000001H
+恢复多系统
+$POLCFGSYS,000063FFH    //BR系列
+$POLCFGSYS,000000E5H   //BH系列
+
